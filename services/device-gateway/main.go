@@ -96,12 +96,20 @@ func main() {
 	// shared shutdownCtx.
 	sweeper := session.NewSweeper(sessionRepo, logger, cfg.SweepInterval, cfg.HeartbeatTimeout)
 	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
+	// Per-pod ephemeral routing cache (GW-07 crit 3): device_id → live net.Conn,
+	// bound on the first resolvable frame and unbound on disconnect. It holds the
+	// unserializable, process-local socket only; the durable cross-pod indirection
+	// is gateway_instance_id on the session row (rediscoverable via
+	// GetActiveSession). It starts empty after a restart and refills on reconnect —
+	// it is NOT a source of truth for online/offline (that is the Postgres state).
+	registry := session.NewRegistry()
 	tcpSrv := tcp.NewServer(&tcp.ServerConfig{
 		Logger:     logger,
 		Ingest:     ingestSvc,
 		Addr:       ":" + cfg.TCPPort,
 		Session:    sessionSvc,
 		InstanceID: cfg.GatewayInstanceID,
+		Registry:   registry,
 	})
 
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02). A bare

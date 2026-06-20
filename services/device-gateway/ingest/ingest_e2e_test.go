@@ -11,6 +11,7 @@ import (
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/testsupport"
+	"github.com/heitsi/heitsi/services/device-gateway/session"
 	"github.com/heitsi/heitsi/services/device-gateway/tcp"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -335,13 +336,26 @@ func TestIngestSequenceEndToEnd(t *testing.T) {
 		deviceID, tenantID, devicePhone)
 	require.NoError(t, err)
 
+	// Capture a start time before the sequence so we can assert the heartbeat
+	// bumped last_seen_at to a fresh value (>= sequenceStart).
+	sequenceStart := time.Now().UTC().Add(-time.Second)
+
 	codec, err := jt808.NewCodec()
 	require.NoError(t, err)
-	svc := ingest.NewService(ingest.NewRepository(pool), codec)
+	// Wire the durable session substrate (GW-07) so the sequence leaves session +
+	// latest-state rows: the ingest service Touches per frame, and the TCP server
+	// Opens the session on the first resolvable frame, binds the per-pod Registry,
+	// and Closes on disconnect.
+	sessionRepo := session.NewRepository(pool)
+	sessionSvc := session.NewService(sessionRepo, "sim-instance")
+	svc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
 	srv := tcp.NewServer(&tcp.ServerConfig{
-		Logger: sharedlogger.New("error"),
-		Ingest: svc,
-		Addr:   "127.0.0.1:0",
+		Logger:     sharedlogger.New("error"),
+		Ingest:     svc,
+		Addr:       "127.0.0.1:0",
+		Session:    sessionSvc,
+		InstanceID: "sim-instance",
+		Registry:   session.NewRegistry(),
 	})
 	require.NoError(t, srv.Listen())
 
@@ -417,6 +431,38 @@ func TestIngestSequenceEndToEnd(t *testing.T) {
 			tenantID, deviceID, mt).Scan(&hsCount))
 		require.Equal(t, 1, hsCount, "handshake %s persists one raw row before ACK (WR-01)", mt)
 	}
+
+	// --- Durable session + online state (GW-07) -----------------------------
+	// The sequence (incl. the 0x0002 heartbeat) opened a session stamped with this
+	// gateway's instance id. The connection is dropped by the trailing bad-checksum
+	// frame, so the session is then Closed on disconnect — but the durable proof of
+	// the device having been online survives: exactly one session row exists for the
+	// device, carrying the gateway_instance_id (the rediscovery substrate).
+	var sessionCount int
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.device_connection_session WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&sessionCount))
+	require.Equal(t, 1, sessionCount, "the sequence leaves exactly one session row for the device")
+
+	var sessInstanceID *string
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT gateway_instance_id FROM gateway.device_connection_session WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&sessInstanceID))
+	require.NotNil(t, sessInstanceID, "the session records the owning gateway_instance_id (crit 3 substrate)")
+	require.Equal(t, "sim-instance", *sessInstanceID)
+
+	// device_latest_state carries a fresh last_seen_at bumped by the heartbeat +
+	// telemetry frames — the durable, derived online snapshot (crit 1). The
+	// online_status is read back from Postgres; the heartbeat at minimum bumped
+	// last_seen_at to a value at/after the sequence start.
+	var onlineStatus *string
+	var lastSeen time.Time
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT online_status, last_seen_at FROM gateway.device_latest_state WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&onlineStatus, &lastSeen))
+	require.NotNil(t, onlineStatus, "device_latest_state online_status is persisted")
+	require.GreaterOrEqual(t, lastSeen.UTC().Unix(), sequenceStart.Unix(),
+		"the heartbeat bumped last_seen_at to a fresh value")
 }
 
 // runSequence drives the full device sequence over one TCP connection, reusing the

@@ -47,6 +47,12 @@ type ServerConfig struct {
 	// service it was constructed with.
 	Session    *session.Service
 	InstanceID string
+	// Registry is the per-pod ephemeral device_id → live net.Conn routing cache
+	// (GW-07 crit 3 substrate). handleConn binds the device on the first resolvable
+	// frame and unbinds it on disconnect. Optional: a nil Registry disables binding
+	// (the durable session path is unchanged). The conn is NEVER persisted — only
+	// the durable gateway_instance_id makes the owning replica rediscoverable.
+	Registry *session.Registry
 }
 
 // Server is the JT/T 808 TCP listener.
@@ -54,6 +60,7 @@ type Server struct {
 	logger       *slog.Logger
 	ingest       *ingest.Service
 	session      *session.Service
+	registry     *session.Registry
 	instanceID   string
 	addr         string
 	readDeadline time.Duration
@@ -78,6 +85,7 @@ func NewServer(cfg *ServerConfig) *Server {
 		logger:       cfg.Logger,
 		ingest:       cfg.Ingest,
 		session:      cfg.Session,
+		registry:     cfg.Registry,
 		instanceID:   cfg.InstanceID,
 		addr:         cfg.Addr,
 		readDeadline: rd,
@@ -220,6 +228,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		sessionOpen bool
 		sessTenant  uuid.UUID
 		sessID      uuid.UUID
+		sessDevice  uuid.UUID
 	)
 	if s.session != nil {
 		defer func() {
@@ -227,6 +236,18 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 				if err := s.session.Close(context.WithoutCancel(ctx), sessTenant, sessID); err != nil {
 					connLog.Warn("session close failed", "error", err)
 				}
+			}
+		}()
+	}
+	// Per-pod ephemeral routing cache (GW-07 crit 3): unbind the device→conn entry
+	// on disconnect. Bind happens once, on the first resolvable frame (below). The
+	// Unbind is process-local and cannot error; it is keyed by the captured device
+	// id so a never-bound connection is a no-op delete. The live conn is never
+	// persisted — only the durable gateway_instance_id makes the owner discoverable.
+	if s.registry != nil {
+		defer func() {
+			if sessionOpen {
+				s.registry.Unbind(sessDevice)
 			}
 		}()
 	}
@@ -268,7 +289,15 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			if oerr != nil {
 				connLog.Warn("session open failed", "error", oerr)
 			} else {
-				sessionOpen, sessTenant, sessID = true, res.TenantID, id
+				sessionOpen, sessTenant, sessID, sessDevice = true, res.TenantID, id, res.DeviceID
+				// Bind the live conn into the per-pod routing cache the moment the
+				// device is known online (GW-07 crit 3 substrate). The durable session
+				// row already records this gateway's instance id; the Registry only
+				// holds the unserializable, process-local socket so a future dispatcher
+				// can route to it. No command dispatch happens here (Phase 5).
+				if s.registry != nil {
+					s.registry.Bind(res.DeviceID, conn)
+				}
 			}
 		}
 		// A best-effort per-frame Touch error (last_seen bump) is logged but never
