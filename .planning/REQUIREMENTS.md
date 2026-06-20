@@ -26,7 +26,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 - [x] **GW-02**: Gateway persists every inbound raw packet to device_raw_message before any processing
 - [x] **GW-03**: Gateway normalizes telemetry into position / alarm / status / AI / video event tables
 - [x] **GW-04**: Gateway verifies the JT808 frame checksum against the unescaped payload (not the escaped buffer)
-- [ ] **GW-05**: Gateway reassembles multi-packet / segmented messages correctly with bounded memory and a TTL
+- [x] **GW-05**: Gateway reassembles multi-packet / segmented messages correctly with bounded memory and a TTL
 - [x] **GW-06**: Gateway enforces a maximum frame length to prevent unbounded buffer growth from malformed streams
 - [ ] **GW-07**: Gateway tracks device connection sessions and online/offline state durably (restart-safe, not in-memory only)
 - [x] **GW-08**: Gateway sends protocol acknowledgements to devices promptly after persisting raw payloads
@@ -97,7 +97,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 - [x] **OBS-01**: Every service exposes health (GET /health) and readiness (GET /ready) endpoints
 - [x] **OBS-02**: Every service emits structured logs with correlation IDs
 - [x] **SIM-01**: A JT/T 808 device simulator drives the gateway over real TCP for development and integration tests
-- [ ] **SIM-02**: The simulator can emit position, status, alarm, and AI-event messages
+- [x] **SIM-02**: The simulator can emit position, status, alarm, and AI-event messages
 
 ## v2 Requirements
 
@@ -164,13 +164,13 @@ Each v1 requirement maps to exactly one phase.
 | GW-02 | Phase 1 | Complete |
 | GW-03 | Phase 1 | Complete |
 | GW-04 | Phase 1 | Complete |
-| GW-05 | Phase 1 | Pending |
+| GW-05 | Phase 1 | Complete |
 | GW-06 | Phase 1 | Complete |
 | GW-08 | Phase 1 | Complete |
 | GW-09 | Phase 1 | Complete |
 | GW-10 | Phase 1 | Complete |
 | SIM-01 | Phase 1 | Complete |
-| SIM-02 | Phase 1 | Pending |
+| SIM-02 | Phase 1 | Complete |
 | GW-07 | Phase 2 | Pending |
 | CDC-01 | Phase 3 | Pending |
 | CDC-02 | Phase 3 | Pending |

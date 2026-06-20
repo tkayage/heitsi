@@ -21,7 +21,7 @@ write-only command skeleton (no media path); portals and mobile are deferred to 
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 0: Foundations + Tenant/Partitioned Schema** - Monorepo skeleton, service template, tenant model, partitioned tenant-leading DDL, RLS, event envelope (completed 2026-06-20)
-- [ ] **Phase 1: Gateway Codec + Ingest Write-Path** - Fresh JT808/1078 codec (escape/checksum/version/BCD/time correct), TCP framing guards, raw-then-normalized in one tx, simulator harness
+- [x] **Phase 1: Gateway Codec + Ingest Write-Path** - Fresh JT808/1078 codec (escape/checksum/version/BCD/time correct), TCP framing guards, raw-then-normalized in one tx, simulator harness (completed 2026-06-20)
 - [ ] **Phase 2: Gateway State + Sessions** - Durable, restart-safe device session and online/offline state derived from last_seen + heartbeat sweep
 - [ ] **Phase 3: CDC + Broker Plumbing** - Debezium Server → NATS JetStream with slot/WAL safety, subject routing, durable consumers, retention sizing
 - [ ] **Phase 4: First Consumer End-to-End — Tracking, then Alerts + Device Health** - Idempotent consumers + read models proving the full spine, then widened on the same backbone
@@ -73,14 +73,14 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 > Note: AI/ADAS event normalization is PARKED for this phase (no isolated AI frame in the captured MC105 data). The codec/schema/write-path stay AI-ready; the simulator and normalizer do not synthesize/normalize AI events yet (criterion 1's AI-event coverage is "path ready, emission deferred"). The AI-event source mapping is an open decision to settle before the phase closes.
 
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 
 - [x] 01-01-PLAN.md — Fresh internal/jt808 codec: frame reader (GW-06), escape/checksum (GW-04), header/version (GW-01), BCD→UTC (GW-10), decoders + reply encoders, golden-vector tests (GW-09) (Wave 1)
 - [x] 01-02-PLAN.md — Migration 00007 global UNIQUE(serial), GetDeviceBySerialAny lookup, raw + position/alarm/status insert queries, sqlc regenerate (Wave 1)
 - [x] 01-03-PLAN.md — Thinnest e2e slice: single 0x0200 → resolve tenant → one-tx raw+position → ACK over real TCP; TCP listener + simulator + main.go wiring (GW-02/03/08/10, SIM-01) (Wave 2)
-- [ ] 01-04-PLAN.md — Widen: handshake replies, 0x0704 batch + alarm/status normalization (GW-03), bounded TTL reassembly (GW-05), malformed-stream safety over TCP (GW-06), full simulator sequence (SIM-02; AI deferred) (Wave 3)
+- [x] 01-04-PLAN.md — Widen: handshake replies, 0x0704 batch + alarm/status normalization (GW-03), bounded TTL reassembly (GW-05), malformed-stream safety over TCP (GW-06), full simulator sequence (SIM-02; AI deferred) (Wave 3)
 
 ### Phase 2: Gateway State + Sessions
 
@@ -150,7 +150,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 0. Foundations + Tenant/Partitioned Schema | 4/4 | Complete    | 2026-06-20 |
-| 1. Gateway Codec + Ingest Write-Path | 3/4 | In Progress|  |
+| 1. Gateway Codec + Ingest Write-Path | 4/4 | Complete   | 2026-06-20 |
 | 2. Gateway State + Sessions | 0/TBD | Not started | - |
 | 3. CDC + Broker Plumbing | 0/TBD | Not started | - |
 | 4. Tracking + Alerts + Device Health | 0/TBD | Not started | - |
