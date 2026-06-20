@@ -73,11 +73,28 @@ alter the schema except where a column gap is found during planning.
   (frame reader, escape/checksum, per-message decoders) and an `ingest` write-path package inside
   `services/device-gateway`.
 
+### Research-Surfaced Decisions (resolved 2026-06-20, post-RESEARCH)
+- **Tenant resolution key:** resolve `tenant_id` by the **JT808 terminal phone number** in every
+  message header (e.g. `017026293159`). Enforce a **global UNIQUE** constraint on the gateway-facing
+  device identity (phone/serial) among provisioned devices via a new non-tenant-scoped lookup
+  query `GetDeviceBySerialAny(serial) → (device_id, tenant_id)` — the one sanctioned tenant-unscoped
+  read. Zero or multiple matches → reject the connection. Phase-0's deliberately-shared `device_id`
+  in the isolation test is a separate logical column and is unaffected. (Add the unique index if the
+  Phase-0 schema lacks one on the gateway connection identity.)
+- **Unidentified / unregistered frames (GW-02 reconciliation):** resolve tenant from the header phone
+  FIRST, then persist raw — including bad-checksum frames (flagged `parse_error`, no normalized event,
+  no positive ACK). Frames from an **unregistered phone or an unparseable header are structured-logged**
+  (correlation id, remote addr, hex) **and dropped — NOT persisted**. GW-02 is read as "persist every
+  raw packet *from an identified device* before processing"; no sentinel tenant is invented and the
+  locked Phase-0 `tenant_id NOT NULL` raw schema is preserved.
+
 ### Claude's Discretion
 - Exact internal package/file decomposition within `internal/jt808` and `ingest`.
 - Goroutine-per-connection vs worker-pool concurrency model (favor goroutine-per-conn + bounded
   reassembly memory).
 - Precise additional-info TLV coverage beyond what the captured frames exercise.
+- **GW-06 frame reader:** RESEARCH flags that `bufio.Scanner` halts permanently on an oversized token
+  (`ErrTooLong`, cannot resync to next `0x7e`) — use a manual `bufio.Reader` resync loop instead.
 
 </decisions>
 
@@ -124,6 +141,13 @@ alter the schema except where a column gap is found during planning.
 <deferred>
 ## Deferred Ideas
 
+- **AI/ADAS event normalization — PARKED (decision held by user 2026-06-20).** No isolated AI frame
+  exists in the captured MC105 data. For this phase: keep the codec/schema/write-path READY for
+  `device_ai_event`, but the simulator and codec do **not** synthesize/normalize AI events yet. The
+  AI-event source (ADAS/DMS additional-info TLVs vs alarm-bit subset) is an open decision to settle
+  before the phase closes — surface it in the plan as an explicit assumption, do not silently drop it.
+  GW-03's AI-table coverage and SIM-02's "AI-event messages" are scoped to "path ready, emission
+  deferred" for now.
 - Durable, restart-safe device session + online/offline state (GW-07) — Phase 2.
 - CDC capture + NATS publishing of the normalized events — Phase 3.
 - Command dispatch and the video media path — Phase 5.
