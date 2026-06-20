@@ -90,15 +90,16 @@ type GatewayDeviceCommandResponse struct {
 }
 
 type GatewayDeviceConnectionSession struct {
-	ID             pgtype.UUID        `json:"id"`
-	TenantID       pgtype.UUID        `json:"tenant_id"`
-	DeviceID       pgtype.UUID        `json:"device_id"`
-	SourceIp       *netip.Addr        `json:"source_ip"`
-	ConnectedAt    pgtype.Timestamptz `json:"connected_at"`
-	DisconnectedAt pgtype.Timestamptz `json:"disconnected_at"`
-	LastSeenAt     pgtype.Timestamptz `json:"last_seen_at"`
-	Status         string             `json:"status"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ID                pgtype.UUID        `json:"id"`
+	TenantID          pgtype.UUID        `json:"tenant_id"`
+	DeviceID          pgtype.UUID        `json:"device_id"`
+	SourceIp          *netip.Addr        `json:"source_ip"`
+	ConnectedAt       pgtype.Timestamptz `json:"connected_at"`
+	DisconnectedAt    pgtype.Timestamptz `json:"disconnected_at"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	Status            string             `json:"status"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	GatewayInstanceID *string            `json:"gateway_instance_id"`
 }
 
 type GatewayDeviceLatestState struct {
