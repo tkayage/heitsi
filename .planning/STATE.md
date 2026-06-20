@@ -1,0 +1,83 @@
+---
+gsd_state_version: '1.0'
+status: planning
+progress:
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
+---
+
+# Project State
+
+## Project Reference
+
+See: .planning/PROJECT.md (updated 2026-06-20)
+
+**Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
+**Current focus:** Phase 0 — Foundations + Tenant/Partitioned Schema
+
+## Current Position
+
+Phase: 0 of 5 (Foundations + Tenant/Partitioned Schema)
+Plan: 0 of TBD in current phase
+Status: Ready to plan
+Last activity: 2026-06-20 — Roadmap created (6 phases, vertical MVP slices, 56/56 v1 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0%
+
+## Performance Metrics
+
+**Velocity:**
+- Total plans completed: 0
+- Average duration: — min
+- Total execution time: 0.0 hours
+
+**By Phase:**
+
+| Phase | Plans | Total | Avg/Plan |
+|-------|-------|-------|----------|
+| - | - | - | - |
+
+**Recent Trend:**
+- Last 5 plans: —
+- Trend: —
+
+*Updated after each plan completion*
+
+## Accumulated Context
+
+### Decisions
+
+Decisions are logged in PROJECT.md Key Decisions table.
+Recent decisions affecting current work:
+
+- [Roadmap]: Vertical MVP slices — Phase 0–4 prove the full spine on the thinnest slice (device → DB → CDC → NATS → one consumer → read API); Phase 5 widens.
+- [Roadmap]: Tenant isolation + time-partitioning land in the FIRST migration (Phase 0); retrofitting is a rewrite.
+- [Roadmap]: Codec correctness gated against a captured real MC105 frame in Phase 1; the simulator can mask 2019-vs-2013 and escaped-checksum bugs.
+- [Roadmap]: Debezium slot/WAL safety + at-least-once idempotency are acceptance criteria (Phases 3 and 4), not afterthoughts.
+
+### Pending Todos
+
+None yet.
+
+### Blockers/Concerns
+
+- [Phase 1]: Needs a captured real MC105 frame to validate codec (research flag — version negotiation, escaping/checksum, reassembly).
+- [Phase 3]: Subject-routing mechanism (Outbox + Outbox Event Router SMT vs SMT topic-rewrite) is a MEDIUM-confidence decision — spike before committing schema.
+- [Phase 5]: OIDC/JWKS + claim-to-tenant mapping depends on the chosen IdP — verify during BFF/auth planning.
+
+## Deferred Items
+
+Items acknowledged and carried forward from previous milestone close:
+
+| Category | Item | Status | Deferred At |
+|----------|------|--------|-------------|
+| *(none)* | | | |
+
+## Session Continuity
+
+Last session: 2026-06-20
+Stopped at: Roadmap and STATE.md created; REQUIREMENTS.md traceability populated
+Resume file: None

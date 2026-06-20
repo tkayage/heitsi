@@ -147,17 +147,74 @@ Explicitly excluded for v1/v2. Documented to prevent scope creep — several are
 
 ## Traceability
 
-Populated during roadmap creation. Each v1 requirement maps to exactly one phase.
+Each v1 requirement maps to exactly one phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (all v1 REQ-IDs) | TBD | Pending |
+| TEN-01 | Phase 0 | Pending |
+| TEN-02 | Phase 0 | Pending |
+| TEN-03 | Phase 0 | Pending |
+| TEN-04 | Phase 0 | Pending |
+| TEN-05 | Phase 0 | Pending |
+| REF-01 | Phase 0 | Pending |
+| REF-02 | Phase 0 | Pending |
+| OBS-01 | Phase 0 | Pending |
+| OBS-02 | Phase 0 | Pending |
+| GW-01 | Phase 1 | Pending |
+| GW-02 | Phase 1 | Pending |
+| GW-03 | Phase 1 | Pending |
+| GW-04 | Phase 1 | Pending |
+| GW-05 | Phase 1 | Pending |
+| GW-06 | Phase 1 | Pending |
+| GW-08 | Phase 1 | Pending |
+| GW-09 | Phase 1 | Pending |
+| GW-10 | Phase 1 | Pending |
+| SIM-01 | Phase 1 | Pending |
+| SIM-02 | Phase 1 | Pending |
+| GW-07 | Phase 2 | Pending |
+| CDC-01 | Phase 3 | Pending |
+| CDC-02 | Phase 3 | Pending |
+| CDC-03 | Phase 3 | Pending |
+| CDC-04 | Phase 3 | Pending |
+| CDC-05 | Phase 4 | Pending |
+| TRK-01 | Phase 4 | Pending |
+| TRK-02 | Phase 4 | Pending |
+| TRK-03 | Phase 4 | Pending |
+| TRK-04 | Phase 4 | Pending |
+| TRK-05 | Phase 4 | Pending |
+| TRK-06 | Phase 4 | Pending |
+| ALR-01 | Phase 4 | Pending |
+| ALR-02 | Phase 4 | Pending |
+| ALR-03 | Phase 4 | Pending |
+| ALR-04 | Phase 4 | Pending |
+| ALR-05 | Phase 4 | Pending |
+| ALR-06 | Phase 4 | Pending |
+| ALR-07 | Phase 4 | Pending |
+| ALR-08 | Phase 4 | Pending |
+| DH-01 | Phase 4 | Pending |
+| DH-02 | Phase 4 | Pending |
+| CMD-01 | Phase 5 | Pending |
+| CMD-02 | Phase 5 | Pending |
+| CMD-03 | Phase 5 | Pending |
+| CMD-04 | Phase 5 | Pending |
+| SUB-01 | Phase 5 | Pending |
+| SUB-02 | Phase 5 | Pending |
+| SUB-03 | Phase 5 | Pending |
+| SUB-04 | Phase 5 | Pending |
+| NTF-01 | Phase 5 | Pending |
+| NTF-02 | Phase 5 | Pending |
+| NTF-03 | Phase 5 | Pending |
+| NTF-04 | Phase 5 | Pending |
+| BFF-01 | Phase 5 | Pending |
+| BFF-02 | Phase 5 | Pending |
 
 **Coverage:**
-- v1 requirements: 48 total
-- Mapped to phases: 0 (pending roadmap)
-- Unmapped: 48 ⚠️ (resolved by roadmapper)
+- v1 requirements: 56 total
+- Mapped to phases: 56 ✓
+- Unmapped: 0 ✓
+
+Per-phase distribution: Phase 0 = 9, Phase 1 = 11, Phase 2 = 1, Phase 3 = 4, Phase 4 = 17, Phase 5 = 14.
 
 ---
 *Requirements defined: 2026-06-20*
-*Last updated: 2026-06-20 after initial definition*
+*Last updated: 2026-06-20 after roadmap creation (traceability populated)*
