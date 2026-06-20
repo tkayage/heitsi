@@ -55,6 +55,7 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 - **Prior work**: A working Go PoC at `/home/tonny/jt808-server-go` already implements a JT808 codec for the 2011/2013/2019 versions (registration 0x0100, location 0x0200, heartbeat, general response, batch location 0x0704, parameter set/query, multimedia 0x8800/0x8802/0x8803), JT1078 audio/video stream control with a relay and an R2/S3 uploader, a TCP server with session/device caches, a Gin HTTP API, and — importantly — a **JT808 terminal device simulator** (`test/datagen`, `test/client`). This de-risks the protocol path and provides a TCP test harness without depending on physical hardware on the desk.
 - **Architecture intent**: Database-first gateway pattern — `Device → Go Device Gateway → Gateway DB → Debezium CDC → NATS JetStream → Processing Services`. The gateway never calls business services directly; all propagation is via CDC events. Customer-facing APIs use read models, not raw gateway tables.
 - **Reference spec**: The original implementation plan lives in `README.md` (services, gateway table schemas, CDC subjects, portal scope, coding rules, Definition of Done).
+- **Current state**: Phase 0 (Foundations + Tenant/Partitioned Schema) complete — `go.work` monorepo, reusable Go service template (Chi/pgx/sqlc/slog, health/ready, correlation-ID logging), and the gateway + read-model schema with tenant-leading composite PKs, time-partitioned telemetry (pg_partman), and fail-closed read-model RLS, proven by a container-backed two-tenant isolation test (TEN-05). Validated: TEN-01..05, REF-01/02, OBS-01/02. Next: Phase 1 — Gateway Codec + Ingest Write-Path.
 
 ## Constraints
 
@@ -95,4 +96,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-06-19 after initialization*
+*Last updated: 2026-06-20 after Phase 0 completion*
