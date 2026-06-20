@@ -31,16 +31,26 @@ CREATE TABLE read_model.vehicle_latest_location (
 CREATE INDEX vehicle_latest_location_tenant_idx
     ON read_model.vehicle_latest_location (tenant_id, vehicle_id);
 
--- The non-owner application role reads/writes via RLS; grant the minimal DML it
--- needs. RLS still polices every row it touches (FORCE applies even to owners).
-GRANT SELECT, INSERT, UPDATE ON read_model.vehicle_latest_location TO heitsi_app;
+-- The non-owner application role reads/writes via RLS; grant the full DML set so
+-- the single FOR-ALL tenant_isolation policy governs every command uniformly
+-- (CR-02). DELETE is included deliberately: the table is an upserted snapshot and
+-- Phase-4 read-model reconciliation may need to remove stale rows under tenant
+-- scope — withholding DELETE would surface as a permission error that looks like
+-- an isolation bug. RLS still polices every row it touches (FORCE applies even to
+-- owners).
+GRANT SELECT, INSERT, UPDATE, DELETE ON read_model.vehicle_latest_location TO heitsi_app;
 
 ALTER TABLE read_model.vehicle_latest_location ENABLE ROW LEVEL SECURITY;
 ALTER TABLE read_model.vehicle_latest_location FORCE  ROW LEVEL SECURITY;
 
+-- Fail-closed (CR-01): use the two-arg current_setting('app.tenant_id', true) so an
+-- UNSET GUC returns NULL instead of raising ERROR "unrecognized configuration
+-- parameter". NULLIF(..., '') maps the empty-string case to NULL too. With a NULL
+-- right-hand side, `tenant_id = NULL` is NULL (never true), so a context-less query
+-- sees ZERO rows — silent, safe isolation rather than a leaking 500.
 CREATE POLICY tenant_isolation ON read_model.vehicle_latest_location
-    USING (tenant_id = current_setting('app.tenant_id')::uuid)
-    WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
 -- +goose Down
 DROP TABLE IF EXISTS read_model.vehicle_latest_location;
