@@ -89,6 +89,12 @@ func main() {
 	// at the seams left here.
 	sessionRepo := session.NewRepository(pool)
 	sessionSvc := session.NewService(sessionRepo, cfg.GatewayInstanceID)
+	// Heartbeat-timeout sweeper (GW-07 crit 2): an idempotent, tenant-unscoped
+	// ticker that flips sessions stale past HeartbeatTimeout to offline. It does
+	// nothing at construction/boot — offline is produced only by ticks — so a fast
+	// restart inside the window fires no false offline. Started below under the
+	// shared shutdownCtx.
+	sweeper := session.NewSweeper(sessionRepo, logger, cfg.SweepInterval, cfg.HeartbeatTimeout)
 	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
 	tcpSrv := tcp.NewServer(&tcp.ServerConfig{
 		Logger:     logger,
@@ -135,6 +141,16 @@ func main() {
 		serveErr <- tcpSrv.ListenAndServe(shutdownCtx)
 	}()
 
+	// Offline sweeper runs under the SAME shutdownCtx; Run returns on ctx
+	// cancellation. sweepDone signals it has stopped so the deferred pool.Close
+	// never aborts a sweep UPDATE that is mid-flight at shutdown (mirrors how
+	// tcpDone gates the drain). No boot-time offline work happens here.
+	sweepDone := make(chan struct{})
+	go func() {
+		defer close(sweepDone)
+		sweeper.Run(shutdownCtx)
+	}()
+
 	select {
 	case err := <-serveErr:
 		// A listener exited on its own (not via shutdown): if it is a real error,
@@ -164,6 +180,14 @@ func main() {
 			logger.Info("tcp listener drained")
 		case <-drainCtx.Done():
 			logger.Warn("tcp drain deadline exceeded; proceeding to shutdown")
+		}
+		// Also wait for the sweeper to stop before the deferred pool.Close, so a
+		// sweep UPDATE mid-flight at shutdown is not aborted under it.
+		select {
+		case <-sweepDone:
+			logger.Info("sweeper stopped")
+		case <-drainCtx.Done():
+			logger.Warn("sweeper stop deadline exceeded; proceeding to shutdown")
 		}
 		logger.Info("device-gateway stopped cleanly")
 	}
