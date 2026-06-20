@@ -82,6 +82,31 @@ func TestTenantIsolation(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+
+	// Negative (CR-02): a cross-tenant UPDATE must affect ZERO rows. Tenant B,
+	// connected as the non-owner heitsi_app role with app.tenant_id=B, attempts to
+	// UPDATE tenant A's row by its vehicle_id WITHOUT a tenant predicate. The
+	// policy's USING clause hides tenant A's row from tenant B's context, so the
+	// UPDATE matches nothing — proving isolation governs writes, not just reads.
+	err = sharedconfig.WithTenant(ctx, appPool, tB, func(tx pgx.Tx) error {
+		tag, uerr := tx.Exec(ctx,
+			"UPDATE read_model.vehicle_latest_location SET latitude = 99.9 WHERE vehicle_id = $1",
+			pgUUID(vehA))
+		require.NoError(t, uerr, "the UPDATE itself must not error (RLS hides rows, it does not raise)")
+		require.EqualValues(t, 0, tag.RowsAffected(), "tenant B must not UPDATE tenant A's row")
+		return nil
+	})
+	require.NoError(t, err)
+
+	// And confirm tenant A's row is untouched by the blocked cross-tenant UPDATE.
+	err = sharedconfig.WithTenant(ctx, appPool, tA, func(tx pgx.Tx) error {
+		row, qerr := sqlc.New(tx).GetVehicleLocationByVehicleID(ctx, pgUUID(vehA))
+		require.NoError(t, qerr, "tenant A must still read its own row")
+		require.NotNil(t, row.Latitude)
+		require.NotEqual(t, 99.9, *row.Latitude, "tenant A's row must be unchanged")
+		return nil
+	})
+	require.NoError(t, err)
 }
 
 // seedTenantWithDeviceAndLocation creates a tenant + a device on serial (owner
