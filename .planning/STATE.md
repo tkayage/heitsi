@@ -6,14 +6,14 @@ current_phase: 02
 current_phase_name: gateway-state-sessions
 status: executing
 stopped_at: Phase 02 context gathered (CONTEXT.md ready)
-last_updated: "2026-06-20T19:26:09.080Z"
+last_updated: "2026-06-20T19:34:50.108Z"
 last_activity: 2026-06-20
 last_activity_desc: Phase 02 execution started
 progress:
   total_phases: 6
   completed_phases: 2
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
   percent: 33
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 ## Current Position
 
 Phase: 02 (gateway-state-sessions) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-06-20 — Phase 02 execution started
 
@@ -64,6 +64,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P03 | 7min | 3 tasks | 14 files |
 | Phase 01 P04 | 14min | 3 tasks | 12 files |
 | Phase 02 P01 | 10min | 5 tasks | 11 files |
+| Phase 02 P02 | 5 | 4 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [02-01]: ingest.Handle returns HandleResult{Resolved,TenantID,DeviceID,TouchErr} so tcp.handleConn opens a session on first resolvable frame, closes on disconnect (best-effort, never suppresses ACK)
 - [Phase ?]: [02-01]: session toucher injected via optional interface-typed WithSession setter (no import cycle); session.Close uses context.WithoutCancel
 - [Phase ?]: [02-01]: migration 00008 adds device_connection_session_lastseen_idx — the one sanctioned non-tenant-leading partial index for the all-tenant sweep (cf. UNIQUE(serial) in 00007)
+- [Phase ?]: [02-02]: SweepStale is the one sanctioned tenant-UNSCOPED maintenance write (mirrors ResolveTenant); runs on the pool outside WithTenant
+- [Phase ?]: [02-02]: restart-safety = do nothing on boot; offline derives purely from last_seen_at + Go-computed cutoff, never a boot-time mass-offline (GW-07 crit 2)
+- [Phase ?]: [02-02]: idempotent set-UPDATE sweep safe to run from every replica — no SKIP LOCKED / advisory lock / leader election; pool.Close gated on sweepDone
 
 ### Pending Todos
 
@@ -119,6 +123,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T19:25:42.589Z
+Last session: 2026-06-20T19:34:31.947Z
 Stopped at: Session resumed — Phase 01 complete & verified; Phase 02 discussed (CONTEXT.md ready) — proceeding to plan Phase 02
 Resume file: .planning/phases/02-gateway-state-sessions/02-CONTEXT.md
