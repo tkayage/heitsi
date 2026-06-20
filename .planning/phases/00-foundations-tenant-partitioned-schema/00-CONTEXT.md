@@ -9,7 +9,7 @@
 Stand up the platform's foundation so nothing downstream needs retrofitting:
 
 1. **Monorepo skeleton** — `apps/ services/ packages/ infrastructure/` per `README §9 Task 1`.
-2. **Reusable Go service template** — `cmd/api/main.go` + `internal/{config,domain,handler,service,repository,events,middleware}` + `migrations/`, exposing `GET /health` and `GET /ready`, env-based config, structured slog logging with correlation IDs, pgx pool, and NATS connection where required (`README §9 Task 2`, `OBS-01`, `OBS-02`).
+2. **Reusable Go service template** — flat domain-package layout per `/home/tonny/pakacha_backend` (see D-11), exposing `GET /health` and `GET /ready`, env-based config, structured slog logging with correlation IDs, pgx pool, and NATS connection where required (`OBS-01`, `OBS-02`). **This layout supersedes `README §9 Task 2`'s `cmd/api/main.go` + `internal/{...}` template.**
 3. **Gateway + read-model schema** — reference tables (tenants, customers, fleets, vehicles, devices) and all raw/event/command tables with `tenant_id` leading every PK/index, time-partitioning on raw/position tables, and RLS as defense-in-depth on read-model schemas — **correct from the first migration** (`TEN-01..05`, `REF-01/02`).
 4. **Shared event envelope** — defined once in `packages/shared-events` (`event_id, event_type, tenant_id, device_id, vehicle_id, source_table, source_record_id, occurred_at, published_at, schema_version, payload`).
 
@@ -30,6 +30,32 @@ The single area the user chose to drive. Fully resolved:
 - **D-05 — Envelope `event_id`:** **UUIDv7** (in `packages/shared-events`).
 - **D-06 — ID generation libraries:** `github.com/google/uuid` for UUIDv7 (per `CLAUDE.md` supporting-libraries table); Postgres `GENERATED ALWAYS AS IDENTITY` for bigint. Prefer UUIDv7 over v4/`gen_random_uuid()` everywhere a UUID is used, for B-tree insert locality.
 - **D-07 — `device_latest_state`:** key naturally on `(tenant_id, device_id)` (UUID); it is an upserted latest-snapshot table, not an append log. (Planner to confirm during schema design.)
+
+### Per-Service Structure / Service Template Layout (user-directed — locked)
+
+User directed that each service adopt the structure of `/home/tonny/pakacha_backend` (a flat domain-package modular monolith), **superseding `README §9 Task 2`'s `cmd/api/main.go` + `internal/{...}` layout**. Adopt the **structure only** — NOT pakacha's library choices (it uses zerolog + GORM + `julienschmidt/httprouter`, all of which conflict with heitsi's locked stack of slog + pgx/sqlc + Chi; keep heitsi's stack).
+
+- **D-11 — Per-service directory layout.** Each service under `services/<name>/` is organized as:
+  ```text
+  services/<name>/
+    main.go              # composition root: init config, logger, pgx pool, NATS, wire services → router, serve
+    config.go            # env-based config struct (caarlos0/env), GetEnv helpers
+    go.mod               # per-service module (monorepo = multi-module)
+    Dockerfile           # multi-stage, distroless/static runtime
+    api/                 # HTTP layer (Chi)
+      routes.go          # router construction + a HandlerConfig dependency struct wiring all services
+      middleware.go      # correlation-ID, tenant-context, auth, logging middleware
+      <domain>_handler.go  # one handler file per domain (e.g. health_handler.go, device_handler.go)
+    <domain>/            # one Go package per business domain
+      entity.go          # domain types/models
+      repository.go      # data access (sqlc-generated queries wrapped here; NO GORM)
+      service.go         # business logic
+    db/                  # db setup/migration-run/seed helpers
+    migrations/          # goose plain-SQL up/down migrations
+  ```
+- **D-12 — Wiring convention.** Follow pakacha's `HandlerConfig` pattern: `main.go` constructs each domain `*.Service`, assembles them into an `api.HandlerConfig` struct, and `api.routes.go` mounts handlers from it. Keeps dependency wiring explicit and centralized (no global state, no DI framework).
+- **D-13 — Domain package contract.** Every domain package exposes the triad `entity.go` / `repository.go` / `service.go`. Handlers live in `api/<domain>_handler.go`, never inside the domain package — matching pakacha's separation of transport (`api/`) from domain logic.
+- **D-14 — Shared vs service-local code.** Cross-service shared libraries (logger, auth/JWT, http utils, the event envelope, S3/R2, NATS helpers) live in the monorepo's top-level `packages/` (e.g. `packages/shared-events`, `packages/shared-config`), analogous to pakacha's `pkg/`. A service may keep a service-local `pkg/` only for code used by that single service. **Research/planner task:** decide the Go module boundary — per-service `go.mod` consuming `packages/*` via `replace`/workspace (`go.work`) vs a single root module. Default: Go workspace (`go.work`) with per-service modules.
 
 ### Claude's Discretion (recorded defaults — researcher to validate)
 
@@ -58,7 +84,8 @@ User explicitly delegated these three Phase-0 gray areas. Treat the following as
 - `README.md` §4 (4.1–4.7) — field-level schema for `device_raw_message`, `device_position_event`, `device_alarm_event`, `device_status_event`, `device_video_event`, `device_command`, `device_command_response` (note: `device_ai_event` and `device_latest_state` are named in §4 intro/Task 3 but not field-detailed — planner to design from alarm/status analogues).
 - `README.md` §5 — CDC/NATS subjects and the **full event envelope field list** (the contract `packages/shared-events` must implement).
 - `README.md` §9 Task 1 — monorepo directory layout (note `shared-proto` vs ROADMAP's `shared-events` — resolved toward `shared-events` per D-10).
-- `README.md` §9 Task 2 — Go service template layout (`cmd/`, `internal/...`, health/ready, env config, structured logging, PG + NATS).
+- `README.md` §9 Task 2 — Go service template intent (health/ready, env config, structured logging, PG + NATS). **NOTE: its `cmd/`+`internal/...` directory layout is SUPERSEDED by D-11** (pakacha flat domain-package layout); only the capability list still applies.
+- `/home/tonny/pakacha_backend` — **structural reference (layout only, NOT libraries)** for the per-service template per D-11/D-12/D-13: root `main.go`+`config.go`, `api/` (`routes.go`, `middleware.go`, `*_handler.go`), domain packages (`entity.go`/`repository.go`/`service.go`), `db/`. Ignore its zerolog/GORM/httprouter deps — heitsi uses slog/pgx+sqlc/Chi.
 - `README.md` §9 Task 3 — gateway migration table + index list.
 - `README.md` §10 — coding rules; §12 — Definition of Done.
 
