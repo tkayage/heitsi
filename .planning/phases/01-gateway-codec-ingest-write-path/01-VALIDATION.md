@@ -1,8 +1,8 @@
 ---
 phase: 1
 slug: gateway-codec-ingest-write-path
-status: draft
-nyquist_compliant: false
+status: planned
+nyquist_compliant: true
 wave_0_complete: false
 created: 2026-06-20
 ---
@@ -42,7 +42,17 @@ created: 2026-06-20
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 1-01-xx | 01 | 1 | GW-01/04 | — | reject bad-checksum frame, no positive ACK | unit (golden) | `go test ./services/device-gateway/internal/jt808/...` | ❌ W0 | ⬜ pending |
+| 01-01-T1 | 01 | 1 | GW-06/04 | T-01-01/02 | bound oversized stream; reject bad-checksum (XOR over unescaped) | unit + property | `go test -short ./services/device-gateway/internal/jt808/... -run 'TestFrame\|TestEscape\|TestChecksum'` | ❌ W0 | ⬜ pending |
+| 01-01-T2 | 01 | 1 | GW-01/09/10 | T-01-03/04 | length-checked decode; GMT+8→UTC; golden values | unit (golden) | `go test -short ./services/device-gateway/internal/jt808/... -run 'TestDecode\|TestBCD\|TestHeader\|Golden'` | ❌ W0 | ⬜ pending |
+| 01-01-T3 | 01 | 1 | GW-08/01 | — | reply encode↔decode round-trip | unit | `go test -short ./services/device-gateway/internal/jt808/...` | ❌ W0 | ⬜ pending |
+| 01-02-T1 | 02 | 1 | GW-02 | T-01-05 | global UNIQUE(serial); reversible migration | integration (container) | `go test ./services/device-gateway/internal/schema_test/... -run 'TestDeviceSerial'` | ❌ W0 | ⬜ pending |
+| 01-02-T2 | 02 | 1 | GW-02/03 | T-01-06/07 | parameterized inserts; non-tenant-scoped lookup | build (sqlc gen) | `cd services/device-gateway && sqlc generate && cd ../.. && go build github.com/heitsi/heitsi/...` | ❌ W0 | ⬜ pending |
+| 01-03-T1 | 03 | 2 | GW-02/03/10 | T-01-08/09 | one-tx raw+position via WithTenant; reject unregistered | unit | `go test -short ./services/device-gateway/ingest/...` | ❌ W0 | ⬜ pending |
+| 01-03-T2 | 03 | 2 | SIM-01/08 | T-01-10 | read deadline; MaxFrameLen reader; alongside HTTP | build + vet | `go build github.com/heitsi/heitsi/... && go vet ./services/device-gateway/tcp/... ./services/device-gateway/cmd/simulator/...` | ❌ W0 | ⬜ pending |
+| 01-03-T3 | 03 | 2 | GW-02/03/08, SIM-01 | T-01-11 | 1 raw + 1 position in one tx then ACK (criterion 1) | integration (container, real TCP) | `go test ./services/device-gateway/ingest/... -run TestIngestEndToEnd` | ❌ W0 | ⬜ pending |
+| 01-04-T1 | 04 | 3 | GW-05 | T-01-13 | bounded + TTL reassembly; no leak | unit | `go test -short ./services/device-gateway/ingest/... -run 'TestReassembl'` | ❌ W0 | ⬜ pending |
+| 01-04-T2 | 04 | 3 | GW-03, SIM-02 | T-01-14 | batch→N rows; alarm/status; zero AI (deferred) | unit | `go test -short ./services/device-gateway/ingest/... -run 'TestNormalize\|TestBatch\|TestAlarm\|TestStatus'` | ❌ W0 | ⬜ pending |
+| 01-04-T3 | 04 | 3 | GW-06/03, crit.5 | T-01-12/15 | bounded malformed stream over TCP; bad-checksum raw parse-error | integration (real TCP) | `go test ./services/device-gateway/tcp/... -run TestFrameReaderBoundedOverTCP && go test ./services/device-gateway/ingest/... -run TestIngestSequenceEndToEnd` | ❌ W0 | ⬜ pending |
 
 ---
 

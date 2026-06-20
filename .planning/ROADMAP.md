@@ -71,7 +71,15 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Device-local GMT+8 BCD timestamps are converted to UTC at ingest and stored as timestamptz alongside server received_at
   5. A malformed stream that never sends a closing flag is bounded by MaxFrameLen and does not exhaust memory; half-open connections are reaped by read deadlines
 
-**Plans**: TBD
+> Note: AI/ADAS event normalization is PARKED for this phase (no isolated AI frame in the captured MC105 data). The codec/schema/write-path stay AI-ready; the simulator and normalizer do not synthesize/normalize AI events yet (criterion 1's AI-event coverage is "path ready, emission deferred"). The AI-event source mapping is an open decision to settle before the phase closes.
+
+**Plans**: 4 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Fresh internal/jt808 codec: frame reader (GW-06), escape/checksum (GW-04), header/version (GW-01), BCD→UTC (GW-10), decoders + reply encoders, golden-vector tests (GW-09) (Wave 1)
+- [ ] 01-02-PLAN.md — Migration 00007 global UNIQUE(serial), GetDeviceBySerialAny lookup, raw + position/alarm/status insert queries, sqlc regenerate (Wave 1)
+- [ ] 01-03-PLAN.md — Thinnest e2e slice: single 0x0200 → resolve tenant → one-tx raw+position → ACK over real TCP; TCP listener + simulator + main.go wiring (GW-02/03/08/10, SIM-01) (Wave 2)
+- [ ] 01-04-PLAN.md — Widen: handshake replies, 0x0704 batch + alarm/status normalization (GW-03), bounded TTL reassembly (GW-05), malformed-stream safety over TCP (GW-06), full simulator sequence (SIM-02; AI deferred) (Wave 3)
 
 ### Phase 2: Gateway State + Sessions
 
@@ -141,7 +149,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 0. Foundations + Tenant/Partitioned Schema | 4/4 | Complete    | 2026-06-20 |
-| 1. Gateway Codec + Ingest Write-Path | 0/TBD | Not started | - |
+| 1. Gateway Codec + Ingest Write-Path | 0/4 | Not started | - |
 | 2. Gateway State + Sessions | 0/TBD | Not started | - |
 | 3. CDC + Broker Plumbing | 0/TBD | Not started | - |
 | 4. Tracking + Alerts + Device Health | 0/TBD | Not started | - |
