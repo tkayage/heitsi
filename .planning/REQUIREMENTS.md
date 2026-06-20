@@ -29,7 +29,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 - [ ] **GW-05**: Gateway reassembles multi-packet / segmented messages correctly with bounded memory and a TTL
 - [x] **GW-06**: Gateway enforces a maximum frame length to prevent unbounded buffer growth from malformed streams
 - [ ] **GW-07**: Gateway tracks device connection sessions and online/offline state durably (restart-safe, not in-memory only)
-- [ ] **GW-08**: Gateway sends protocol acknowledgements to devices promptly after persisting raw payloads
+- [x] **GW-08**: Gateway sends protocol acknowledgements to devices promptly after persisting raw payloads
 - [x] **GW-09**: Gateway codec correctness is validated against a captured real MC105 frame (negotiated version, decoded coordinates, time)
 - [x] **GW-10**: Gateway converts device-local timestamps to UTC during normalization
 
@@ -96,7 +96,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 
 - [x] **OBS-01**: Every service exposes health (GET /health) and readiness (GET /ready) endpoints
 - [x] **OBS-02**: Every service emits structured logs with correlation IDs
-- [ ] **SIM-01**: A JT/T 808 device simulator drives the gateway over real TCP for development and integration tests
+- [x] **SIM-01**: A JT/T 808 device simulator drives the gateway over real TCP for development and integration tests
 - [ ] **SIM-02**: The simulator can emit position, status, alarm, and AI-event messages
 
 ## v2 Requirements
@@ -166,10 +166,10 @@ Each v1 requirement maps to exactly one phase.
 | GW-04 | Phase 1 | Complete |
 | GW-05 | Phase 1 | Pending |
 | GW-06 | Phase 1 | Complete |
-| GW-08 | Phase 1 | Pending |
+| GW-08 | Phase 1 | Complete |
 | GW-09 | Phase 1 | Complete |
 | GW-10 | Phase 1 | Complete |
-| SIM-01 | Phase 1 | Pending |
+| SIM-01 | Phase 1 | Complete |
 | SIM-02 | Phase 1 | Pending |
 | GW-07 | Phase 2 | Pending |
 | CDC-01 | Phase 3 | Pending |

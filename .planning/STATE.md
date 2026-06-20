@@ -6,14 +6,14 @@ current_phase: 01
 current_phase_name: gateway-codec-ingest-write-path
 status: executing
 stopped_at: Phase 0 context gathered
-last_updated: "2026-06-20T15:11:57.872Z"
+last_updated: "2026-06-20T15:22:56.549Z"
 last_activity: 2026-06-20
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 6
   completed_phases: 1
   total_plans: 8
-  completed_plans: 6
+  completed_plans: 7
   percent: 17
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 ## Current Position
 
 Phase: 01 (gateway-codec-ingest-write-path) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-06-20 — Phase 01 execution started
 
@@ -61,6 +61,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 00 P04 | 7 | 3 tasks | 11 files |
 | Phase 01 P01 | 18min | 3 tasks | 16 files |
 | Phase 01 P02 | 3min | 2 tasks | 6 files |
+| Phase 01 P03 | 7min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -88,6 +89,9 @@ Recent decisions affecting current work:
 - [Phase ?]: jt808 codec: manual bufio.Reader frame reader (not Scanner), MaxFrameLen 64KiB + resync (GW-06)
 - [Phase ?]: 0x0102 auth decoded as body ASCII string; golden frame bodyLen 10 authCode '1147794261' (ground truth over plan's stated bodyLen 12)
 - [Phase ?]: Global UNIQUE(serial) added alongside kept UNIQUE(tenant_id,serial); GetDeviceBySerialAny is the one tenant-unscoped read (tenant is the output)
+- [Phase ?]: 01-03: PersistMessage takes sqlc param structs directly; normalize builds them (one mapping layer)
+- [Phase ?]: 01-03: device-side 0x0200 encoders added to jt808 so simulator + e2e reuse the proven encode path
+- [Phase ?]: 01-03: tcp.Server runs alongside HTTP server sharing the shutdown context; ACK only after WithTenant commit (GW-08)
 
 ### Pending Todos
 
@@ -109,6 +113,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T15:11:51.767Z
+Last session: 2026-06-20T15:22:24.708Z
 Stopped at: Phase 0 context gathered
 Resume file: .planning/phases/00-foundations-tenant-partitioned-schema/00-CONTEXT.md
