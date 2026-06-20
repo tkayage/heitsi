@@ -9,16 +9,16 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 
 ### Tenancy & Access Control
 
-- [ ] **TEN-01**: Every persisted record and every query is scoped by tenant_id; no data access without tenant context
-- [ ] **TEN-02**: tenant_id leads the primary key / first index column on all telemetry and read-model tables
-- [ ] **TEN-03**: RBAC foundation assigns roles to users and gates API actions by role within a tenant
-- [ ] **TEN-04**: Postgres RLS enforces tenant isolation on read-model / BFF schemas as defense-in-depth
+- [x] **TEN-01**: Every persisted record and every query is scoped by tenant_id; no data access without tenant context
+- [x] **TEN-02**: tenant_id leads the primary key / first index column on all telemetry and read-model tables
+- [x] **TEN-03**: RBAC foundation assigns roles to users and gates API actions by role within a tenant
+- [x] **TEN-04**: Postgres RLS enforces tenant isolation on read-model / BFF schemas as defense-in-depth
 - [ ] **TEN-05**: An automated isolation test proves two tenants sharing the same device_id cannot read each other's data
 
 ### Reference Data
 
-- [ ] **REF-01**: System stores tenants, customers, fleets, vehicles, and devices as tenant-scoped reference tables
-- [ ] **REF-02**: A device can be assigned to a vehicle, and a vehicle to a fleet, within a tenant
+- [x] **REF-01**: System stores tenants, customers, fleets, vehicles, and devices as tenant-scoped reference tables
+- [x] **REF-02**: A device can be assigned to a vehicle, and a vehicle to a fleet, within a tenant
 
 ### Device Gateway
 
@@ -151,13 +151,13 @@ Each v1 requirement maps to exactly one phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TEN-01 | Phase 0 | Pending |
-| TEN-02 | Phase 0 | Pending |
-| TEN-03 | Phase 0 | Pending |
-| TEN-04 | Phase 0 | Pending |
+| TEN-01 | Phase 0 | Complete |
+| TEN-02 | Phase 0 | Complete |
+| TEN-03 | Phase 0 | Complete |
+| TEN-04 | Phase 0 | Complete |
 | TEN-05 | Phase 0 | Pending |
-| REF-01 | Phase 0 | Pending |
-| REF-02 | Phase 0 | Pending |
+| REF-01 | Phase 0 | Complete |
+| REF-02 | Phase 0 | Complete |
 | OBS-01 | Phase 0 | Pending |
 | OBS-02 | Phase 0 | Complete |
 | GW-01 | Phase 1 | Pending |

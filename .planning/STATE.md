@@ -6,14 +6,14 @@ current_phase: 00
 current_phase_name: Foundations + Tenant/Partitioned Schema
 status: executing
 stopped_at: Phase 0 context gathered
-last_updated: "2026-06-20T07:46:54.414Z"
+last_updated: "2026-06-20T08:07:07.402Z"
 last_activity: 2026-06-20
 last_activity_desc: Phase 00 execution started
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 ## Current Position
 
 Phase: 00 (Foundations + Tenant/Partitioned Schema) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-06-20 — Phase 00 execution started
 
@@ -56,6 +56,7 @@ Progress: [░░░░░░░░░░] 0%
 
 *Updated after each plan completion*
 | Phase 00 P01 | 9min | 3 tasks | 23 files |
+| Phase 00 P02 | 16min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -71,6 +72,10 @@ Recent decisions affecting current work:
 - [Phase ?]: Module prefix github.com/heitsi/heitsi/... used across all workspace modules; build verified via 'go build github.com/heitsi/heitsi/...' since the workspace root is not a module under Go 1.26.
 - [Phase ?]: events.Envelope is JSON-only (D-10), defined once in packages/shared-events; source_record_id typed as string to hold bigint or uuid PKs uniformly.
 - [Phase ?]: Accepted pgx v5.9.2 (transitively required by testcontainers postgres module v0.43.0) over the RESEARCH-listed v5.7.6.
+- [Phase ?]: Gateway schema authored as 6 reversible goose migrations; tenant_id leads every PK/index (TEN-02)
+- [Phase ?]: Partitioned telemetry uses composite PK (tenant_id, received_at, id) + explicit sequence (PG16-safe), pg_partman monthly RANGE premake 4
+- [Phase ?]: read_model gets ENABLE+FORCE RLS + tenant_isolation policy on app.tenant_id; gateway schema stays tenant_id-scoping only (D-09)
+- [Phase ?]: Cross-tenant assignment blocked at DB via UNIQUE(id,tenant_id) parents + composite child FKs (REF-02)
 
 ### Pending Todos
 
@@ -92,6 +97,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T07:46:34.790Z
+Last session: 2026-06-20T08:06:35.672Z
 Stopped at: Phase 0 context gathered
 Resume file: .planning/phases/00-foundations-tenant-partitioned-schema/00-CONTEXT.md
