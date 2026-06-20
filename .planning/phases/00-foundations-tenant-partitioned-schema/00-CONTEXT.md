@@ -90,7 +90,7 @@ User explicitly delegated these three Phase-0 gray areas. Treat the following as
 - `README.md` §10 — coding rules; §12 — Definition of Done.
 
 ### Tech stack (LOCKED — do not re-decide)
-- `.claude/CLAUDE.md` "Technology Stack" — Go 1.24+/Chi v5/pgx v5/sqlc v1.31/goose v3/Postgres 16/slog/`caarlos0/env`/`google/uuid`/testify/testcontainers; multi-tenancy isolation pattern (tenant_id scoping + RLS backstop); what-NOT-to-use list.
+- `.claude/CLAUDE.md` "Technology Stack" — Go 1.26+ (latest stable)/Chi v5/pgx v5/sqlc v1.31/goose v3/Postgres 16/slog/`caarlos0/env`/`google/uuid`/testify/testcontainers; multi-tenancy isolation pattern (tenant_id scoping + RLS backstop); what-NOT-to-use list.
 
 </canonical_refs>
 
