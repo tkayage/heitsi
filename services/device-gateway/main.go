@@ -23,6 +23,9 @@ import (
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
+	"github.com/heitsi/heitsi/services/device-gateway/ingest"
+	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
+	"github.com/heitsi/heitsi/services/device-gateway/tcp"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 )
 
@@ -70,6 +73,21 @@ func main() {
 		Pool:   pool,
 	})
 
+	// 4b. JT/T 808 ingest write-path + TCP listener (the seam this file documents
+	//     at the top). Construct ingest.Repository → ingest.Service → tcp.Server.
+	//     The codec loads Asia/Shanghai once (GW-10); a missing tzdata is fatal.
+	codec, err := jt808.NewCodec()
+	if err != nil {
+		logger.Error("codec init failed (Asia/Shanghai tzdata unavailable)", "error", err)
+		os.Exit(1)
+	}
+	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec)
+	tcpSrv := tcp.NewServer(&tcp.ServerConfig{
+		Logger: logger,
+		Ingest: ingestSvc,
+		Addr:   ":" + cfg.TCPPort,
+	})
+
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02). A bare
 	//    http.ListenAndServe sets no timeouts, leaving a slow-loris / resource
 	//    exhaustion vector. ReadHeaderTimeout in particular bounds how long a
@@ -89,15 +107,24 @@ func main() {
 	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go func() {
 		logger.Info("device-gateway listening", "addr", addr, "log_level", cfg.LogLevel)
 		serveErr <- srv.ListenAndServe()
 	}()
 
+	// JT/T 808 TCP listener runs alongside the HTTP server, cancelled by the same
+	// shutdown context. ListenAndServe returns nil on a clean ctx-cancellation.
+	go func() {
+		serveErr <- tcpSrv.ListenAndServe(shutdownCtx)
+	}()
+
 	select {
 	case err := <-serveErr:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		// A listener exited on its own (not via shutdown): if it is a real error,
+		// it is fatal. A nil/ErrServerClosed here only happens once shutdown has
+		// already begun (handled by the other case), so ignore those.
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && shutdownCtx.Err() == nil {
 			logger.Error("server exited", "error", err)
 			os.Exit(1)
 		}
@@ -106,6 +133,8 @@ func main() {
 		stop() // restore default signal handling so a second signal force-quits
 		drainCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		// shutdownCtx is already cancelled, so the TCP listener is unblocking and
+		// returning nil; drain the HTTP server's in-flight requests via Shutdown.
 		if err := srv.Shutdown(drainCtx); err != nil {
 			logger.Error("graceful shutdown failed", "error", err)
 			os.Exit(1)

@@ -94,6 +94,20 @@ func (fr *FrameReader) ReadFrame() ([]byte, error) {
 	}
 }
 
+// FrameWire reconstructs the full on-wire frame from a frame's UNESCAPED inner
+// bytes (as returned by ReadFrame): it re-escapes the inner bytes and wraps them
+// in the 0x7e flags. It is the inverse of ReadFrame's unescape step, used by the
+// ingest layer to persist the exact wire bytes as the durability anchor when only
+// the unescaped inner slice is in hand.
+func FrameWire(inner []byte) []byte {
+	escaped := escape(inner)
+	wire := make([]byte, 0, len(escaped)+2)
+	wire = append(wire, flag)
+	wire = append(wire, escaped...)
+	wire = append(wire, flag)
+	return wire
+}
+
 // syncToFlag advances the reader to (and consumes) the next opening 0x7e flag,
 // discarding any non-flag bytes before it.
 func (fr *FrameReader) syncToFlag() error {

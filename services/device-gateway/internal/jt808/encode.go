@@ -2,6 +2,7 @@ package jt808
 
 import (
 	"encoding/binary"
+	"time"
 )
 
 // encodeBCDPhone packs a decimal phone string into BCD bytes (two digits per
@@ -51,6 +52,48 @@ func frameReply(msgID uint16, phone string, serial uint16, body []byte) ([]byte,
 	wire = append(wire, escaped...)
 	wire = append(wire, flag)
 	return wire, nil
+}
+
+// EncodeLocationBody serializes a Location into the 28-byte fixed 0x0200 body
+// (alarm, status, lat, lon, altitude, speed, direction, BCD time). Additional-info
+// TLVs are appended verbatim. It is the inverse of DecodeLocation's fixed-field
+// parse and is used by the simulator/tests to build device-side 0x0200 frames
+// (no hand-rolled bytes). The GpsTime is encoded as BCD in the codec's device-local
+// timezone via loc.
+func EncodeLocationBody(l *Location, loc *time.Location) ([]byte, error) {
+	body := make([]byte, locationFixedLen)
+	binary.BigEndian.PutUint32(body[0:4], l.Alarm)
+	binary.BigEndian.PutUint32(body[4:8], l.Status)
+	binary.BigEndian.PutUint32(body[8:12], uint32(l.Latitude))
+	binary.BigEndian.PutUint32(body[12:16], uint32(l.Longitude))
+	binary.BigEndian.PutUint16(body[16:18], l.Altitude)
+	binary.BigEndian.PutUint16(body[18:20], l.Speed)
+	binary.BigEndian.PutUint16(body[20:22], l.Direction)
+	bcd, err := utcToBCDTime(l.GpsTime, loc)
+	if err != nil {
+		return nil, err
+	}
+	copy(body[22:28], bcd)
+	// Append additional-info TLVs (id, len, value) in id order is not required by
+	// the protocol; emit in map-iteration order — decoders are order-agnostic.
+	for id, val := range l.AdditionalInfo {
+		body = append(body, id, byte(len(val)))
+		body = append(body, val...)
+	}
+	return body, nil
+}
+
+// EncodeLocationFrame builds a complete device->platform 0x0200 location frame
+// (2013 framing) for the given terminal phone and message serial, reusing the
+// shared frame-assembly path (header+body+checksum, escape, 0x7e flags). This is
+// the simulator's frame-send primitive (SIM-01) and doubles as an encode↔decode
+// round-trip vector.
+func EncodeLocationFrame(phone string, serial uint16, l *Location, loc *time.Location) ([]byte, error) {
+	body, err := EncodeLocationBody(l, loc)
+	if err != nil {
+		return nil, err
+	}
+	return frameReply(0x0200, phone, serial, body)
 }
 
 // EncodeGeneralResponse builds a 0x8001 general response frame. Body layout:

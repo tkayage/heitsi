@@ -1,0 +1,183 @@
+// Package tcp is the device-facing JT/T 808 TCP listener for the gateway. It
+// accepts raw device connections, reads 0x7e-delimited frames via the codec frame
+// reader (MaxFrameLen-bounded), and hands each frame to the ingest service. Each
+// connection gets a per-conn child logger (correlation_id + remote_addr) and a
+// read deadline (~180s, ≈2× heartbeat) that reaps half-open connections (T-01-10).
+// The listener runs alongside the existing HTTP health/ready server (wired in
+// main.go); it does not replace it.
+package tcp
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"time"
+
+	"github.com/heitsi/heitsi/services/device-gateway/ingest"
+	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
+	"github.com/google/uuid"
+)
+
+// readDeadline bounds how long a connection may be idle before the read is
+// abandoned and the connection reaped (~2× the device heartbeat interval). A
+// half-open or slow-loris device socket cannot tie up a goroutine indefinitely
+// (T-01-10 DoS mitigation).
+const readDeadline = 180 * time.Second
+
+// ServerConfig carries the TCP server's dependencies (the single wiring seam,
+// mirroring api.HandlerConfig): the base logger, the ingest service every frame
+// is handed to, and the listen address.
+type ServerConfig struct {
+	Logger *slog.Logger
+	Ingest *ingest.Service
+	Addr   string // e.g. ":6808"; ":0" picks an ephemeral port (tests)
+}
+
+// Server is the JT/T 808 TCP listener.
+type Server struct {
+	logger   *slog.Logger
+	ingest   *ingest.Service
+	addr     string
+	listener net.Listener
+}
+
+// NewServer constructs a Server from its config.
+func NewServer(cfg *ServerConfig) *Server {
+	return &Server{
+		logger: cfg.Logger,
+		ingest: cfg.Ingest,
+		addr:   cfg.Addr,
+	}
+}
+
+// Listen binds the configured address without starting the accept loop. It is
+// split from Serve so callers (tests) can read the bound address — useful with an
+// ephemeral ":0" port — before driving the server. It is idempotent-safe to call
+// once; ListenAndServe calls it internally.
+func (s *Server) Listen() error {
+	ln, err := net.Listen("tcp", s.addr)
+	if err != nil {
+		return err
+	}
+	s.listener = ln
+	return nil
+}
+
+// Addr returns the actual bound listen address (valid only after Listen). With a
+// ":0" config this is the OS-assigned ephemeral address.
+func (s *Server) Addr() net.Addr {
+	if s.listener == nil {
+		return nil
+	}
+	return s.listener.Addr()
+}
+
+// ListenAndServe binds (if not already) then runs the accept loop until ctx is
+// cancelled. On cancellation it closes the listener so Accept unblocks and returns
+// nil for a clean shutdown.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	if s.listener == nil {
+		if err := s.Listen(); err != nil {
+			return err
+		}
+	}
+	return s.Serve(ctx)
+}
+
+// Serve runs the accept loop on an already-bound listener (see Listen). It spawns
+// a goroutine per connection and returns when ctx is cancelled (clean shutdown) or
+// the listener errors.
+func (s *Server) Serve(ctx context.Context) error {
+	if s.listener == nil {
+		return errors.New("tcp: Serve called before Listen")
+	}
+	s.logger.Info("jt808 tcp listener started", "addr", s.listener.Addr().String())
+
+	// Close the listener on ctx cancellation so the blocking Accept unblocks.
+	go func() {
+		<-ctx.Done()
+		_ = s.listener.Close()
+	}()
+
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				// Cancellation closed the listener: clean shutdown.
+				s.logger.Info("jt808 tcp listener stopped")
+				return nil
+			}
+			return err
+		}
+		go s.handleConn(ctx, conn)
+	}
+}
+
+// handleConn serves one device connection: derive a per-conn child logger, read
+// frames bounded by MaxFrameLen with a per-connection read deadline, hand each to
+// the ingest service, and write back any ACK. Unregistered/unparseable/bad frames
+// are structured-logged with the hex and the connection is closed — NOT persisted.
+func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+
+	cid := uuid.NewString()
+	remoteAddr := conn.RemoteAddr().String()
+	connLog := s.logger.With("correlation_id", cid, "remote_addr", remoteAddr)
+	connLog.Debug("device connection opened")
+
+	fr := jt808.NewFrameReader(conn)
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		// Per-connection read deadline reaps half-open connections (T-01-10).
+		if err := conn.SetReadDeadline(time.Now().Add(readDeadline)); err != nil {
+			connLog.Warn("set read deadline failed", "error", err)
+			return
+		}
+
+		inner, err := fr.ReadFrame()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				connLog.Debug("device connection closed")
+				return
+			}
+			// Bad escape / oversized / truncated / deadline: log + drop (close).
+			connLog.Warn("frame read error, dropping connection", "error", err)
+			return
+		}
+
+		// ReadFrame returns the unescaped inner bytes; rebuild the framed wire bytes
+		// for verbatim raw persistence (the durability anchor is the exact frame).
+		rawFrame := jt808.FrameWire(inner)
+
+		reply, err := s.ingest.Handle(ctx, inner, rawFrame, time.Now().UTC(), remoteAddr)
+		if err != nil {
+			switch {
+			case errors.Is(err, ingest.ErrUnregisteredDevice):
+				connLog.Warn("dropping frame from unregistered device",
+					"hex", hex.EncodeToString(inner))
+				return // unregistered: drop + close, NOT persisted, NOT ACKed
+			case errors.Is(err, ingest.ErrUnsupportedForWrite):
+				// Decoded fine but no write-path in this slice (e.g. register/auth);
+				// keep the connection open for the next frame (widened in 01-04).
+				connLog.Debug("no write-path for message type in this slice")
+				continue
+			default:
+				connLog.Warn("ingest error, dropping frame",
+					"error", err, "hex", hex.EncodeToString(inner))
+				return
+			}
+		}
+
+		if len(reply) > 0 {
+			if _, werr := conn.Write(reply); werr != nil {
+				connLog.Warn("ack write failed", "error", werr)
+				return
+			}
+		}
+	}
+}

@@ -8,6 +8,7 @@ import "github.com/caarlos0/env/v11"
 // directly by pgxpool.New rather than assembled from host/port/user fragments.
 type Config struct {
 	Port        string `env:"PORT" envDefault:"8080"`
+	TCPPort     string `env:"TCP_PORT" envDefault:"6808"` // JT/T 808 device listener
 	LogLevel    string `env:"LOG_LEVEL" envDefault:"info"`
 	DatabaseURL string `env:"DATABASE_URL,required"` // pgx DSN, e.g. postgres://...
 	// NATSURL is a forward-compat seam for Phase 3; unused in Phase 0.
