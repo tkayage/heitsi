@@ -25,6 +25,7 @@ import (
 	"github.com/heitsi/heitsi/services/device-gateway/db"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
+	"github.com/heitsi/heitsi/services/device-gateway/session"
 	"github.com/heitsi/heitsi/services/device-gateway/tcp"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 )
@@ -81,11 +82,20 @@ func main() {
 		logger.Error("codec init failed (Asia/Shanghai tzdata unavailable)", "error", err)
 		os.Exit(1)
 	}
-	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec)
+	// Durable session/state substrate (GW-07): the session service mints UUIDv7
+	// session ids and stamps this gateway's instance id; it is wired into both the
+	// ingest path (per-frame Touch) and the TCP lifecycle (Open on first resolvable
+	// frame, Close on disconnect). The plan-02 sweeper and plan-03 registry attach
+	// at the seams left here.
+	sessionRepo := session.NewRepository(pool)
+	sessionSvc := session.NewService(sessionRepo, cfg.GatewayInstanceID)
+	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
 	tcpSrv := tcp.NewServer(&tcp.ServerConfig{
-		Logger: logger,
-		Ingest: ingestSvc,
-		Addr:   ":" + cfg.TCPPort,
+		Logger:     logger,
+		Ingest:     ingestSvc,
+		Addr:       ":" + cfg.TCPPort,
+		Session:    sessionSvc,
+		InstanceID: cfg.GatewayInstanceID,
 	})
 
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02). A bare

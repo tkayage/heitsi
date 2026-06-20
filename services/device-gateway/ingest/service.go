@@ -5,9 +5,31 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
 )
+
+// sessionToucher is the subset of *session.Service the ingest path needs: a
+// best-effort per-frame last_seen_at bump. It is an interface so ingest does not
+// import the session package directly (avoiding an import cycle risk) and so the
+// dependency stays optional — a nil toucher disables the call.
+type sessionToucher interface {
+	Touch(ctx context.Context, tenantID, deviceID uuid.UUID, seenAt time.Time) error
+}
+
+// HandleResult reports the tenant/device identity resolved while handling a
+// frame, so the TCP layer can open a durable session exactly once (on the first
+// resolvable frame) and close it on disconnect. Resolved is false when the frame
+// never reached tenant resolution (decode/checksum failure before resolve).
+type HandleResult struct {
+	Resolved bool
+	TenantID uuid.UUID
+	DeviceID uuid.UUID
+	// TouchErr is the (best-effort) per-frame session Touch error, if any. It is
+	// surfaced for the caller to log; it never suppresses the ACK.
+	TouchErr error
+}
 
 // Sentinel errors returned by the ingest service. The TCP layer compares with
 // errors.Is to decide the drop-vs-persist path.
@@ -43,14 +65,16 @@ var (
 // and a bounded multi-packet Reassembler (GW-05) that buffers bit-13 fragments
 // until the full message body is assembled.
 type Service struct {
-	repo  *Repository
-	codec *jt808.Codec
-	reasm *Reassembler
+	repo    *Repository
+	codec   *jt808.Codec
+	reasm   *Reassembler
+	session sessionToucher // optional; nil disables the per-frame session Touch
 }
 
 // NewService builds an ingest Service over a Repository and a codec, with a
 // default-bounded reassembler (real clock). Use NewServiceWithReassembler to
-// inject a custom bound/TTL/clock (tests).
+// inject a custom bound/TTL/clock (tests). The session toucher is wired
+// separately via WithSession so existing call sites stay unchanged.
 func NewService(repo *Repository, codec *jt808.Codec) *Service {
 	return NewServiceWithReassembler(repo, codec,
 		NewReassembler(DefaultReassemblyMaxEntries, DefaultReassemblyTTL, nil))
@@ -60,6 +84,16 @@ func NewService(repo *Repository, codec *jt808.Codec) *Service {
 // Reassembler (so the bound/TTL/clock are testable).
 func NewServiceWithReassembler(repo *Repository, codec *jt808.Codec, reasm *Reassembler) *Service {
 	return &Service{repo: repo, codec: codec, reasm: reasm}
+}
+
+// WithSession wires the durable-session toucher so every successfully-resolved
+// frame (incl. 0x0002 heartbeat) bumps last_seen_at + device_latest_state. It
+// returns the receiver for fluent composition. A nil toucher leaves the call
+// disabled (the ingest write-path is unchanged). The Touch is best-effort: its
+// error is reported to the caller via Handle but never suppresses the ACK.
+func (s *Service) WithSession(t sessionToucher) *Service {
+	s.session = t
+	return s
 }
 
 // Handle ingests a single inbound frame's UNESCAPED inner bytes (as returned by
@@ -77,7 +111,13 @@ func NewServiceWithReassembler(repo *Repository, codec *jt808.Codec, reasm *Reas
 // A nil reply with a non-nil error means: do not ACK. rawFrame is the exact
 // escaped wire bytes received (persisted verbatim as raw_payload). serverTime is
 // the receive time; remoteAddr is carried for the caller's structured logging.
-func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, remoteAddr string) (reply []byte, err error) {
+//
+// The second return value (HandleResult) reports the resolved tenant/device once
+// ResolveTenant succeeds, regardless of the subsequent write-path outcome, so the
+// TCP layer can open a durable session on the first resolvable frame and close it
+// on disconnect. It is the zero value (Resolved=false) only when the frame failed
+// before tenant resolution.
+func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, remoteAddr string) (reply []byte, res HandleResult, err error) {
 	msg, err := s.codec.Decode(inner)
 	if err != nil {
 		// Bad-checksum / undecodable frame. When the frame is at least
@@ -86,16 +126,29 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		// NEVER ACKed and never normalized). Truly unidentifiable frames are
 		// dropped by surfacing the error so the TCP layer logs + closes.
 		if errors.Is(err, jt808.ErrChecksum) {
-			return nil, s.persistParseError(ctx, inner, rawFrame, serverTime, remoteAddr, err)
+			return nil, res, s.persistParseError(ctx, inner, rawFrame, serverTime, remoteAddr, err)
 		}
-		return nil, err
+		return nil, res, err
 	}
 
 	rd, err := s.repo.ResolveTenant(ctx, msg.Header.Phone)
 	if err != nil {
 		// ErrUnregisteredDevice (or a DB error): the TCP layer logs + drops; never
 		// persist a frame with no resolved tenant.
-		return nil, err
+		return nil, res, err
+	}
+	// Tenant resolved: expose the identity to the caller for session open/close.
+	res = HandleResult{Resolved: true, TenantID: rd.TenantID, DeviceID: rd.DeviceID}
+
+	// Best-effort durable-session Touch on EVERY resolvable frame (incl. 0x0002
+	// heartbeat): bump last_seen_at + refresh device_latest_state online (crit 1).
+	// A Touch error is reported via res/err semantics only at the TCP layer's
+	// discretion — it MUST NOT suppress the ACK or drop the connection, so we do
+	// not return on it here; the persist-then-ACK invariant below is unchanged.
+	if s.session != nil {
+		if terr := s.session.Touch(ctx, rd.TenantID, rd.DeviceID, serverTime); terr != nil {
+			res.TouchErr = terr
+		}
 	}
 
 	// Handshake messages get a protocol reply but no normalized event row
@@ -109,15 +162,17 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	case msgIDRegister:
 		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
-			return nil, err // not persisted -> do not ACK
+			return nil, res, err // not persisted -> do not ACK
 		}
-		return s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
+		reply, err = s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
+		return reply, res, err
 	case msgIDAuth, msgIDHeartbeat:
 		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
-			return nil, err // not persisted -> do not ACK
+			return nil, res, err // not persisted -> do not ACK
 		}
-		return s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
+		reply, err = s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
+		return reply, res, err
 	}
 
 	// Multi-packet (bit-13) frames: persist THIS fragment's own wire bytes raw
@@ -134,12 +189,12 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		id, perr := s.repo.PersistRaw(ctx, rd.TenantID, raw)
 		if perr != nil {
-			return nil, perr // fragment not persisted -> do not buffer, do not ACK
+			return nil, res, perr // fragment not persisted -> do not buffer, do not ACK
 		}
 		fragRawID = id
 		assembled, done := s.reasm.Add(msg.Header.Phone, msg.Header.Serial, msg.Header.FragTotal, msg.Header.FragIndex, msg.Body)
 		if !done {
-			return nil, ErrFragmentBuffered
+			return nil, res, ErrFragmentBuffered
 		}
 		body = assembled
 	}
@@ -169,7 +224,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	case msgIDLocation:
 		loc, derr := jt808.DecodeLocation(body)
 		if derr != nil {
-			return nil, derr
+			return nil, res, derr
 		}
 		positions = append(positions, normalizePosition(rd, loc, serverTime))
 		// Derive an alarm and/or status row from the 0x0200 alarm/status signs and
@@ -184,7 +239,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	case msgIDBatch:
 		batch, derr := jt808.DecodeBatch(body)
 		if derr != nil {
-			return nil, derr
+			return nil, res, derr
 		}
 		// One raw row -> N position rows (one per batch item), all in one tx.
 		for i := range batch.Items {
@@ -192,25 +247,25 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 			positions = append(positions, normalizePosition(rd, &item, serverTime))
 		}
 	default:
-		return nil, ErrUnsupportedForWrite
+		return nil, res, ErrUnsupportedForWrite
 	}
 
 	if fragmented {
 		// Fragment raw rows are already persisted (one per fragment); link the
 		// assembled message's events to the completing fragment's raw row.
 		if err := s.repo.PersistEvents(ctx, rd.TenantID, fragRawID, positions, alarms, statuses); err != nil {
-			return nil, err // not committed -> no ACK (GW-08)
+			return nil, res, err // not committed -> no ACK (GW-08)
 		}
 	} else if err := s.repo.PersistMessage(ctx, rd.TenantID, raw, positions, alarms, statuses); err != nil {
-		return nil, err // not committed -> no ACK (GW-08)
+		return nil, res, err // not committed -> no ACK (GW-08)
 	}
 
 	// Committed: ACK the device with a 0x8001 general response (result 0 = success).
 	reply, err = s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
-	return reply, nil
+	return reply, res, nil
 }
 
 // persistParseError records a bad-checksum frame raw with a parse-error marker

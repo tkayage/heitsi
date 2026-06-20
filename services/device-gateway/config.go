@@ -1,6 +1,12 @@
 package main
 
-import "github.com/caarlos0/env/v11"
+import (
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/caarlos0/env/v11"
+)
 
 // Config holds the device-gateway runtime configuration, parsed from the
 // environment via caarlos0/env (replacing pakacha's viper string-bag per the
@@ -13,15 +19,44 @@ type Config struct {
 	DatabaseURL string `env:"DATABASE_URL,required"` // pgx DSN, e.g. postgres://...
 	// NATSURL is a forward-compat seam for Phase 3; unused in Phase 0.
 	NATSURL string `env:"NATS_URL"`
+
+	// HeartbeatTimeout is the window after a device's last_seen_at before the sweep
+	// (plan 02) flips it offline. It MUST be >= the tcp read deadline (~180s) so a
+	// quiet connection is reaped by the read deadline before the sweep offlines it
+	// (Pitfall 2). caarlos0/env parses a Go duration string like "180s" natively.
+	HeartbeatTimeout time.Duration `env:"HEARTBEAT_TIMEOUT" envDefault:"180s"`
+	// SweepInterval is how often the offline sweep runs (plan 02).
+	SweepInterval time.Duration `env:"SWEEP_INTERVAL" envDefault:"30s"`
+	// GatewayInstanceID identifies this gateway replica; stamped onto every session
+	// row as gateway_instance_id (gateway-controlled, never device-supplied).
+	// Defaults to os.Hostname() when empty — K8s sets HOSTNAME to the pod name
+	// (Assumption A1).
+	GatewayInstanceID string `env:"GATEWAY_INSTANCE_ID"`
 }
+
+// tcpReadDeadline mirrors tcp.readDeadline (180s); HeartbeatTimeout must be at
+// least this so a quiet connection is reaped by the read deadline before the
+// sweep would offline it (Pitfall 2). Kept here to avoid importing the tcp
+// package into the config layer.
+const tcpReadDeadline = 180 * time.Second
 
 // MustLoadConfig parses the environment into a Config or panics. env:",required"
 // replaces pakacha's MustGetEnv panic-on-missing; envDefault replaces
-// GetEnvWithDefault.
+// GetEnvWithDefault. After parsing it defaults GatewayInstanceID to the hostname
+// and warns (does not fail) on a HeartbeatTimeout < the tcp read deadline.
 func MustLoadConfig() Config {
 	var c Config
 	if err := env.Parse(&c); err != nil {
 		panic(err)
+	}
+	if c.GatewayInstanceID == "" {
+		if h, err := os.Hostname(); err == nil {
+			c.GatewayInstanceID = h
+		}
+	}
+	if c.HeartbeatTimeout < tcpReadDeadline {
+		slog.Warn("HEARTBEAT_TIMEOUT is below the tcp read deadline; quiet connections may be offlined by the sweep before the read deadline reaps them",
+			"heartbeat_timeout", c.HeartbeatTimeout, "tcp_read_deadline", tcpReadDeadline)
 	}
 	return c
 }

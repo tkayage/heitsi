@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
+	"github.com/heitsi/heitsi/services/device-gateway/session"
 )
 
 // readDeadline bounds how long a connection may be idle before the read is
@@ -39,12 +40,21 @@ type ServerConfig struct {
 	// production default (readDeadline). Tests set a short deadline to prove
 	// half-open connections are reaped (GW-06, criterion 5).
 	ReadDeadline time.Duration
+	// Session opens a durable session on the first resolvable frame and closes it
+	// on disconnect (GW-07). Optional: a nil Session disables session lifecycle
+	// management (the ingest write-path is unchanged). InstanceID is carried for
+	// forward-compat wiring; the gateway_instance_id is stamped by the session
+	// service it was constructed with.
+	Session    *session.Service
+	InstanceID string
 }
 
 // Server is the JT/T 808 TCP listener.
 type Server struct {
 	logger       *slog.Logger
 	ingest       *ingest.Service
+	session      *session.Service
+	instanceID   string
 	addr         string
 	readDeadline time.Duration
 	listener     net.Listener
@@ -67,6 +77,8 @@ func NewServer(cfg *ServerConfig) *Server {
 	return &Server{
 		logger:       cfg.Logger,
 		ingest:       cfg.Ingest,
+		session:      cfg.Session,
+		instanceID:   cfg.InstanceID,
 		addr:         cfg.Addr,
 		readDeadline: rd,
 		conns:        make(map[net.Conn]struct{}),
@@ -150,6 +162,17 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 }
 
+// hostOnly extracts the host portion of a "host:port" remote address for the
+// session row's source_ip. It tolerates a bare host (no port) and returns the
+// input unchanged when it has no port separator — the session layer's toPgInet
+// leaves source_ip NULL for an unparseable value.
+func hostOnly(remoteAddr string) string {
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return h
+	}
+	return remoteAddr
+}
+
 // trackConn registers an accepted connection so shutdown can close it.
 func (s *Server) trackConn(conn net.Conn) {
 	s.connMu.Lock()
@@ -188,6 +211,26 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	connLog := s.logger.With("correlation_id", cid, "remote_addr", remoteAddr)
 	connLog.Debug("device connection opened")
 
+	// Durable session lifecycle (GW-07): a session is opened on the first
+	// resolvable frame (tenant/device known) and closed on disconnect. sessionOpen
+	// guards the open-exactly-once semantics; the captured tenant/session ids drive
+	// the deferred Close. A session write error logs-and-continues — it never drops
+	// the connection or suppresses the ACK (Pitfall 3).
+	var (
+		sessionOpen bool
+		sessTenant  uuid.UUID
+		sessID      uuid.UUID
+	)
+	if s.session != nil {
+		defer func() {
+			if sessionOpen {
+				if err := s.session.Close(context.WithoutCancel(ctx), sessTenant, sessID); err != nil {
+					connLog.Warn("session close failed", "error", err)
+				}
+			}
+		}()
+	}
+
 	fr := jt808.NewFrameReader(conn)
 	for {
 		if ctx.Err() != nil {
@@ -214,7 +257,26 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		// for verbatim raw persistence (the durability anchor is the exact frame).
 		rawFrame := jt808.FrameWire(inner)
 
-		reply, err := s.ingest.Handle(ctx, inner, rawFrame, time.Now().UTC(), remoteAddr)
+		reply, res, err := s.ingest.Handle(ctx, inner, rawFrame, time.Now().UTC(), remoteAddr)
+
+		// Open the durable session exactly once, on the first frame whose tenant
+		// resolved — even if that frame's write-path later errored (the device is a
+		// known, online device the moment it sends a resolvable frame). A session
+		// open error logs-and-continues; it never drops the conn or blocks the ACK.
+		if s.session != nil && res.Resolved && !sessionOpen {
+			id, oerr := s.session.Open(ctx, res.TenantID, res.DeviceID, hostOnly(remoteAddr))
+			if oerr != nil {
+				connLog.Warn("session open failed", "error", oerr)
+			} else {
+				sessionOpen, sessTenant, sessID = true, res.TenantID, id
+			}
+		}
+		// A best-effort per-frame Touch error (last_seen bump) is logged but never
+		// changes the ACK decision.
+		if res.TouchErr != nil {
+			connLog.Warn("session touch failed", "error", res.TouchErr)
+		}
+
 		if err != nil {
 			switch {
 			case errors.Is(err, ingest.ErrUnregisteredDevice):
