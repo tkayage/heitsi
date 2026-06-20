@@ -39,7 +39,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A device can be assigned to a vehicle and a vehicle to a fleet within a tenant, and every persisted row carries a resolved tenant_id
   4. Each service built from the template exposes GET /health and GET /ready and emits structured logs with correlation IDs
   5. The shared event envelope (event_id, event_type, tenant_id, device_id, vehicle_id, source_table, source_record_id, occurred_at, published_at, schema_version, payload) is defined once in packages/shared-events
-**Plans**: TBD
+**Plans**: 4 plans
+- [ ] 00-01-PLAN.md — Monorepo + go.work scaffold, shared event envelope, slog correlation-ID logger, pg16+pg_partman testcontainers harness (Wave 1)
+- [ ] 00-02-PLAN.md — Gateway goose migrations: reference hierarchy, tenant-leading partitioned telemetry, users/RBAC, read_model FORCE RLS + schema tests (Wave 2)
+- [ ] 00-03-PLAN.md — WithTenant tx helper, sqlc tenant-param repository, and the TEN-05 two-tenant isolation proof (Wave 3)
+- [ ] 00-04-PLAN.md — Service template: /health + /ready, correlation-ID/tenant/RequireRole middleware, composition-root main.go (Wave 3)
 
 ### Phase 1: Gateway Codec + Ingest Write-Path
 **Goal**: A device (driven by the JT808 simulator over real TCP) connects, and the gateway decodes its frames correctly, persists every raw packet then its normalized event in one transaction, and ACKs promptly — with codec correctness validated against a captured real MC105 frame.
@@ -109,7 +113,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 0. Foundations + Tenant/Partitioned Schema | 0/TBD | Not started | - |
+| 0. Foundations + Tenant/Partitioned Schema | 0/4 | Not started | - |
 | 1. Gateway Codec + Ingest Write-Path | 0/TBD | Not started | - |
 | 2. Gateway State + Sessions | 0/TBD | Not started | - |
 | 3. CDC + Broker Plumbing | 0/TBD | Not started | - |
