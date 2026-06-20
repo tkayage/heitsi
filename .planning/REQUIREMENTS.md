@@ -95,7 +95,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 ### Cross-Cutting
 
 - [ ] **OBS-01**: Every service exposes health (GET /health) and readiness (GET /ready) endpoints
-- [ ] **OBS-02**: Every service emits structured logs with correlation IDs
+- [x] **OBS-02**: Every service emits structured logs with correlation IDs
 - [ ] **SIM-01**: A JT/T 808 device simulator drives the gateway over real TCP for development and integration tests
 - [ ] **SIM-02**: The simulator can emit position, status, alarm, and AI-event messages
 
@@ -159,7 +159,7 @@ Each v1 requirement maps to exactly one phase.
 | REF-01 | Phase 0 | Pending |
 | REF-02 | Phase 0 | Pending |
 | OBS-01 | Phase 0 | Pending |
-| OBS-02 | Phase 0 | Pending |
+| OBS-02 | Phase 0 | Complete |
 | GW-01 | Phase 1 | Pending |
 | GW-02 | Phase 1 | Pending |
 | GW-03 | Phase 1 | Pending |
@@ -209,6 +209,7 @@ Each v1 requirement maps to exactly one phase.
 | BFF-02 | Phase 5 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 56 total
 - Mapped to phases: 56 ✓
 - Unmapped: 0 ✓

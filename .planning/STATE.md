@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 0
+current_phase: 00
 current_phase_name: Foundations + Tenant/Partitioned Schema
 status: executing
 stopped_at: Phase 0 context gathered
-last_updated: "2026-06-20T07:17:38.797Z"
+last_updated: "2026-06-20T07:46:54.414Z"
 last_activity: 2026-06-20
-last_activity_desc: Roadmap created (6 phases, vertical MVP slices, 56/56 v1 requirements mapped)
+last_activity_desc: Phase 00 execution started
 progress:
   total_phases: 6
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 4
+  completed_plans: 1
   percent: 0
 ---
 
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-20)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 0 — Foundations + Tenant/Partitioned Schema
+**Current focus:** Phase 00 — Foundations + Tenant/Partitioned Schema
 
 ## Current Position
 
-Phase: 0 of 5 (Foundations + Tenant/Partitioned Schema)
-Plan: 0 of TBD in current phase
+Phase: 00 (Foundations + Tenant/Partitioned Schema) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-06-20 — Roadmap created (6 phases, vertical MVP slices, 56/56 v1 requirements mapped)
+Last activity: 2026-06-20 — Phase 00 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -55,6 +55,7 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: —
 
 *Updated after each plan completion*
+| Phase 00 P01 | 9min | 3 tasks | 23 files |
 
 ## Accumulated Context
 
@@ -67,6 +68,9 @@ Recent decisions affecting current work:
 - [Roadmap]: Tenant isolation + time-partitioning land in the FIRST migration (Phase 0); retrofitting is a rewrite.
 - [Roadmap]: Codec correctness gated against a captured real MC105 frame in Phase 1; the simulator can mask 2019-vs-2013 and escaped-checksum bugs.
 - [Roadmap]: Debezium slot/WAL safety + at-least-once idempotency are acceptance criteria (Phases 3 and 4), not afterthoughts.
+- [Phase ?]: Module prefix github.com/heitsi/heitsi/... used across all workspace modules; build verified via 'go build github.com/heitsi/heitsi/...' since the workspace root is not a module under Go 1.26.
+- [Phase ?]: events.Envelope is JSON-only (D-10), defined once in packages/shared-events; source_record_id typed as string to hold bigint or uuid PKs uniformly.
+- [Phase ?]: Accepted pgx v5.9.2 (transitively required by testcontainers postgres module v0.43.0) over the RESEARCH-listed v5.7.6.
 
 ### Pending Todos
 
@@ -88,6 +92,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T06:42:13.810Z
+Last session: 2026-06-20T07:46:34.790Z
 Stopped at: Phase 0 context gathered
 Resume file: .planning/phases/00-foundations-tenant-partitioned-schema/00-CONTEXT.md
