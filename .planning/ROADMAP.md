@@ -94,7 +94,12 @@ Plans:
   2. Restarting the gateway mid-session does not produce false offline alerts and does not lose the device→session mapping needed to route commands once the device reconnects
   3. Per-pod live-socket routing is ephemeral but rediscoverable on device reconnect, so the design supports more than one gateway replica
 
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — Durable session slice: migration 00008 (gateway_instance_id + partial indexes), session.sql queries, session repository/service, online_status derived from last_seen + persisted in Postgres, wired into ingest+tcp+main (Wave 1)
+- [ ] 02-02-PLAN.md — Restart-safety + heartbeat-timeout sweep: idempotent SweepStale, ticker Sweeper, no boot mass-offline, restart no-false-offline test (Wave 2)
+- [ ] 02-03-PLAN.md — Multi-replica rediscoverable routing: per-pod Registry, GetActiveSession, gateway_instance_id rediscovery, SIM-02 e2e extension, README (Wave 3)
 
 ### Phase 3: CDC + Broker Plumbing
 
@@ -151,7 +156,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 0. Foundations + Tenant/Partitioned Schema | 4/4 | Complete    | 2026-06-20 |
 | 1. Gateway Codec + Ingest Write-Path | 4/4 | Complete   | 2026-06-20 |
-| 2. Gateway State + Sessions | 0/TBD | Not started | - |
+| 2. Gateway State + Sessions | 0/3 | Planned | - |
 | 3. CDC + Broker Plumbing | 0/TBD | Not started | - |
 | 4. Tracking + Alerts + Device Health | 0/TBD | Not started | - |
 | 5. Commands + Subscription + Notifications + BFFs | 0/TBD | Not started | - |
