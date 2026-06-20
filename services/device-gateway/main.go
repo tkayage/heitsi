@@ -17,9 +17,9 @@ import (
 	"net/http"
 	"os"
 
+	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
-	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 )
 

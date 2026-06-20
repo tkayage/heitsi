@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/google/uuid"
+	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 )
 
 // tenantHeader is the inbound header carrying the tenant identifier in Phase 0.
