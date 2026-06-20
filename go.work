@@ -1,0 +1,9 @@
+go 1.26.0
+
+toolchain go1.26.4
+
+use (
+	./packages/shared-events
+	./packages/shared-logger
+	./services/device-gateway
+)

@@ -1,0 +1,15 @@
+# Go workspace sum file — go.work is committed (D-14), go.work.sum is not.
+go.work.sum
+
+# Build output
+/bin/
+/dist/
+
+# Test/coverage artifacts
+*.out
+*.test
+coverage.*
+
+# Editor / OS
+.DS_Store
+*.swp
