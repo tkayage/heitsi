@@ -99,3 +99,51 @@ func TestSchemaInvariants(t *testing.T) {
 			"%s must have a tenant_id-leading index (TEN-02)", tbl)
 	}
 }
+
+// TestReadModelRLS proves TEN-04: read_model.vehicle_latest_location has BOTH
+// ENABLE and FORCE row level security (relforcerowsecurity=true — without FORCE
+// the owner bypasses RLS, Pitfall 4); a tenant_isolation policy keyed on
+// current_setting('app.tenant_id') exists; and no gateway-schema table has RLS
+// enabled (D-09 keeps the gateway hot path tenant_id-scoping only).
+func TestReadModelRLS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping container-backed schema test in -short mode")
+	}
+	ctx := context.Background()
+	adminDSN, _ := testsupport.StartPostgres(t)
+	testsupport.Migrate(t, ctx, adminDSN)
+	conn := testsupport.Connect(t, ctx, adminDSN)
+
+	// ENABLE + FORCE both present on the read_model table.
+	var rowsecurity, force bool
+	require.NoError(t, conn.QueryRow(ctx, `
+		SELECT c.relrowsecurity, c.relforcerowsecurity
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'read_model' AND c.relname = 'vehicle_latest_location'`).
+		Scan(&rowsecurity, &force))
+	require.True(t, rowsecurity, "read_model.vehicle_latest_location must have ENABLE ROW LEVEL SECURITY")
+	require.True(t, force, "read_model.vehicle_latest_location must have FORCE ROW LEVEL SECURITY (Pitfall 4)")
+
+	// A tenant_isolation policy keyed on app.tenant_id exists.
+	var policyName, qual string
+	require.NoError(t, conn.QueryRow(ctx, `
+		SELECT polname, pg_get_expr(polqual, polrelid)
+		FROM pg_policy p
+		JOIN pg_class c     ON c.oid = p.polrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'read_model' AND c.relname = 'vehicle_latest_location'`).
+		Scan(&policyName, &qual))
+	require.Equal(t, "tenant_isolation", policyName)
+	require.Contains(t, qual, "app.tenant_id", "policy must key on current_setting('app.tenant_id')")
+
+	// No gateway-schema table may have RLS enabled (D-09).
+	var leaks int
+	require.NoError(t, conn.QueryRow(ctx, `
+		SELECT count(*)
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'gateway' AND c.relkind IN ('r', 'p')
+		  AND (c.relrowsecurity OR c.relforcerowsecurity)`).Scan(&leaks))
+	require.Equal(t, 0, leaks, "no gateway-schema table may have RLS enabled (D-09)")
+}

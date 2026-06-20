@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,13 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
+
+// buildMu serializes the FromDockerfile image build across concurrently-running
+// tests in the same package. Without it, several tests building the same image
+// at once race in the Docker build cache and one fails with
+// "content digest sha256:... not found". The mutex lets the first build finish
+// (populating the layer cache) so the rest reuse it instead of rebuilding.
+var buildMu sync.Mutex
 
 const (
 	// adminUser is the image's superuser/owner role (used for migrations).
@@ -47,6 +55,12 @@ func StartPostgres(t *testing.T) (adminDSN, appDSN string) {
 	}
 
 	ctx := context.Background()
+
+	// Serialize the image build so concurrent tests don't race the Docker build
+	// cache (transient "content digest ... not found"). Held only for the build
+	// + container creation; released as soon as Run returns.
+	buildMu.Lock()
+	defer buildMu.Unlock()
 
 	container, err := postgres.Run(ctx,
 		"", // image left empty: built from the Dockerfile below

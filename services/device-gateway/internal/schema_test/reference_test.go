@@ -10,6 +10,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestMigrationsReversible proves the acceptance criterion that goose Up applies
+// all migrations and goose Down reverses them cleanly on the pg16+pg_partman
+// container (no leftover gateway/read_model objects, no errors).
+func TestMigrationsReversible(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping container-backed schema test in -short mode")
+	}
+	ctx := context.Background()
+	adminDSN, _ := testsupport.StartPostgres(t)
+	// Up then full Down must both succeed without error.
+	testsupport.MigrateAndRollback(t, ctx, adminDSN)
+
+	// After Down, the gateway reference tables must be gone.
+	conn := testsupport.Connect(t, ctx, adminDSN)
+	var n int
+	require.NoError(t, conn.QueryRow(ctx, `
+		SELECT count(*) FROM pg_tables
+		WHERE schemaname IN ('gateway', 'read_model')`).Scan(&n))
+	require.Equal(t, 0, n, "goose Down must drop all gateway/read_model tables")
+}
+
 // mustV7 returns a fresh UUIDv7 (D-06: time-ordered, generated in Go).
 func mustV7(t *testing.T) uuid.UUID {
 	t.Helper()
