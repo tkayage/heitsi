@@ -167,6 +167,8 @@ pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 
 **Fix:** This is partly a design seam for later phases, but at minimum: (a) document that `fn` MUST use only the provided `tx`; (b) consider exposing a `*sqlc.Queries` built from `tx` to `fn` rather than a raw `pgx.Tx`, so the closure has no easy handle to the pool; (c) ensure the read-model repository constructor takes a `pgx.Tx`/`DBTX` and is never handed the pool directly.
 
+**Resolution:** Accepted — gateway repo correctly uses explicit tenant_id params; WithTenant is for RLS read_model paths only. The device `Repository` queries the GATEWAY schema (no RLS, D-09) using explicit `tenant_id` sqlc parameters (TEN-01), which is correct by design and deliberately NOT routed through `WithTenant`. Left as-is.
+
 ### WR-05: `Ready` probe timeout derives from request context but liveness path has no upper bound on JSON encode failure
 
 **File:** `services/device-gateway/api/health_handler.go:21-33`; `api/routes.go:82-86`
