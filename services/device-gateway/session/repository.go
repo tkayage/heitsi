@@ -1,0 +1,136 @@
+// Package session holds the gateway's durable, tenant-scoped connection-session
+// and device-online-state write-path (GW-07). A connected device produces one
+// open gateway.device_connection_session row and a fresh device_latest_state
+// snapshot whose online_status is DERIVED from last_seen_at and stored in
+// Postgres — the database row, never an in-memory map, is the source of truth
+// for who is online (crit 1). Every per-device write runs under WithTenant with
+// the device-resolved tenant_id, so no session/state read or write crosses a
+// tenant boundary. Open/Touch are best-effort at the call site: a write error is
+// logged-and-continued by callers and never drops the connection or suppresses
+// the device ACK (Pitfall 3).
+package session
+
+import (
+	"context"
+	"net/netip"
+
+	"github.com/google/uuid"
+	sharedconfig "github.com/heitsi/heitsi/packages/shared-config"
+	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Repository is the session persistence boundary. It holds the pool (needed by
+// WithTenant to open the tenant-scoped transaction) and the sqlc querier; the
+// querier is rebound onto the transaction via q.WithTx(tx) inside WithTenant so
+// every write runs under the transaction-local app.tenant_id (mirrors
+// ingest/repository.go).
+type Repository struct {
+	pool *pgxpool.Pool
+	q    *sqlc.Queries
+}
+
+// NewRepository builds a Repository over a pgxpool.
+func NewRepository(pool *pgxpool.Pool) *Repository {
+	return &Repository{pool: pool, q: sqlc.New(pool)}
+}
+
+// OpenParams carries the gateway-controlled attributes stamped onto a new
+// session row. None of these are device-supplied: instanceID comes from config
+// (GATEWAY_INSTANCE_ID / os.Hostname()), sourceIP from the connection's remote
+// address, lastSeenAt from the server clock.
+type OpenParams struct {
+	InstanceID string
+	SourceIP   string // remote host (no port); empty leaves source_ip NULL
+	LastSeenAt pgtype.Timestamptz
+}
+
+// OpenSession supersedes any still-open session for the device, then inserts a
+// new open row, all in ONE tenant-scoped transaction so at most one row per
+// device has disconnected_at IS NULL. The supplied id is the UUIDv7 minted by
+// the service layer (D-04). gateway_instance_id is stamped from params.
+func (r *Repository) OpenSession(ctx context.Context, tenantID, deviceID, id uuid.UUID, params OpenParams) error {
+	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		if err := qtx.SupersedeOpenSessions(ctx, sqlc.SupersedeOpenSessionsParams{
+			TenantID: toPgUUID(tenantID),
+			DeviceID: toPgUUID(deviceID),
+		}); err != nil {
+			return err
+		}
+		return qtx.OpenSession(ctx, sqlc.OpenSessionParams{
+			ID:                toPgUUID(id),
+			TenantID:          toPgUUID(tenantID),
+			DeviceID:          toPgUUID(deviceID),
+			SourceIp:          toPgInet(params.SourceIP),
+			GatewayInstanceID: toPgText(params.InstanceID),
+			LastSeenAt:        params.LastSeenAt,
+		})
+	})
+}
+
+// Touch bumps the active session's last_seen_at and upserts the device's
+// latest-state snapshot to online — both in ONE tenant-scoped transaction so a
+// frame can never leave the session and the snapshot disagreeing. online_status
+// is derived ('online') and persisted here; the plan-02 sweep flips stale rows
+// offline.
+func (r *Repository) Touch(ctx context.Context, tenantID, deviceID uuid.UUID, seenAt pgtype.Timestamptz) error {
+	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		if err := qtx.TouchLastSeen(ctx, sqlc.TouchLastSeenParams{
+			TenantID:   toPgUUID(tenantID),
+			DeviceID:   toPgUUID(deviceID),
+			LastSeenAt: seenAt,
+		}); err != nil {
+			return err
+		}
+		return qtx.UpsertLatestStateSeen(ctx, sqlc.UpsertLatestStateSeenParams{
+			TenantID:   toPgUUID(tenantID),
+			DeviceID:   toPgUUID(deviceID),
+			LastSeenAt: seenAt,
+		})
+	})
+}
+
+// Close marks a session offline on a clean disconnect (one tenant-scoped tx).
+func (r *Repository) Close(ctx context.Context, tenantID, sessionID uuid.UUID) error {
+	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		return qtx.CloseSession(ctx, sqlc.CloseSessionParams{
+			ID:       toPgUUID(sessionID),
+			TenantID: toPgUUID(tenantID),
+		})
+	})
+}
+
+// toPgUUID converts a google/uuid.UUID to a valid pgtype.UUID (copied from
+// ingest/repository.go — needed for every uuid param crossing into sqlc).
+func toPgUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: true}
+}
+
+// toPgText returns a pointer to s for a nullable text column, or nil for the
+// empty string so the column is left NULL (sqlc emits *string for nullable text
+// under emit_pointers_for_null_types).
+func toPgText(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// toPgInet parses a bare host into a netip.Addr for the nullable source_ip inet
+// column, mirroring ingest's source_ip handling. An empty or unparseable host
+// yields nil so the column is left NULL rather than erroring.
+func toPgInet(host string) *netip.Addr {
+	if host == "" {
+		return nil
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil
+	}
+	return &addr
+}
