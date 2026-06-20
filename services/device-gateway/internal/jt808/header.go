@@ -21,6 +21,20 @@ const (
 // ErrShortHeader reports a payload too short to contain a full message header.
 var ErrShortHeader = errors.New("jt808: payload shorter than header")
 
+// ErrFragMetadata reports a fragmented (bit-13) header whose fragment metadata is
+// implausible: FragTotal is zero or exceeds MaxFragTotal, or FragIndex is outside
+// [1, FragTotal]. A legitimate JT/T 808 multi-packet message never approaches
+// MaxFragTotal fragments (the 10-bit per-fragment body length saturates at 1023
+// bytes; even a multi-MB transfer is a few hundred fragments). Rejecting at the
+// codec door means the reassembler never allocates a slice sized from an
+// attacker-controlled 16-bit field (CR-01 / GW-05 / T-01-13 DoS).
+var ErrFragMetadata = errors.New("jt808: implausible fragment metadata")
+
+// MaxFragTotal bounds the declared total-fragment count a multi-packet message may
+// claim. 256 * ~1KB fragments is far larger than any real JT808 message yet caps
+// the reassembler's per-group index allocation at a trivial size.
+const MaxFragTotal = 256
+
 // Header is a decoded JT/T 808 message header.
 type Header struct {
 	MessageID  uint16
@@ -89,6 +103,13 @@ func ParseMessage(payload []byte) (*Message, error) {
 		h.FragTotal = binary.BigEndian.Uint16(payload[off : off+2])
 		h.FragIndex = binary.BigEndian.Uint16(payload[off+2 : off+4])
 		off += 4
+		// Reject implausible fragment metadata at the door so no downstream code
+		// (the reassembler in particular) ever sizes an allocation from the raw,
+		// attacker-controlled 16-bit FragTotal field (CR-01).
+		if h.FragTotal == 0 || h.FragTotal > MaxFragTotal ||
+			h.FragIndex < 1 || h.FragIndex > h.FragTotal {
+			return nil, ErrFragMetadata
+		}
 	}
 
 	if off > len(payload) {

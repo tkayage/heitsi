@@ -3,7 +3,17 @@ package ingest
 import (
 	"sync"
 	"time"
+
+	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
 )
+
+// maxFragTotal bounds the declared total-fragment count a multi-packet group may
+// claim before the reassembler allocates its per-fragment index array. It mirrors
+// jt808.MaxFragTotal (the codec enforces the same cap in ParseMessage) so the
+// reassembler never over-allocates even if Add is called directly with forged
+// metadata (CR-01 / GW-05 / T-01-13 DoS). 256 * ~1KB fragments dwarfs any real
+// JT808 message; a 65535-element index array (~1 MiB) is never allocated.
+const maxFragTotal = jt808.MaxFragTotal
 
 // DefaultReassemblyTTL is the lifetime of an incomplete multi-packet group before
 // it is evicted (drop-incomplete-on-timeout). ~30s comfortably spans the gap
@@ -91,8 +101,10 @@ func NewReassembler(maxEntries int, ttl time.Duration, now func() time.Time) *Re
 //   - index/total are bounds-checked; a forged index outside [1,total] is ignored
 //     (no slice panic, no emission).
 func (r *Reassembler) Add(phone string, group, total, index uint16, body []byte) ([]byte, bool) {
-	if total == 0 || index < 1 || index > total {
-		// Forged/degenerate fragment metadata: ignore (never index past the slice).
+	if total == 0 || total > maxFragTotal || index < 1 || index > total {
+		// Forged/degenerate fragment metadata: ignore. Bounding total here (not just
+		// index) guarantees make([][]byte, total+1) below can never be sized from a
+		// raw attacker-controlled 16-bit count — no over-allocation (CR-01).
 		return nil, false
 	}
 	key := fragKey{phone: phone, group: group, total: total}

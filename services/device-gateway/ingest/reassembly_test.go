@@ -148,6 +148,31 @@ func TestReassemblyBoundedMap(t *testing.T) {
 	require.LessOrEqual(t, r.Len(), max)
 }
 
+// TestReassemblyRejectsOversizedFragTotal proves CR-01: a fragment whose declared
+// total exceeds maxFragTotal (e.g. the 16-bit max 0xFFFF) is rejected outright —
+// done stays false and NOTHING is buffered, so the reassembler never allocates a
+// per-group index array sized from the attacker-controlled count.
+func TestReassemblyRejectsOversizedFragTotal(t *testing.T) {
+	clk := newFakeClock()
+	r := NewReassembler(8, 30*time.Second, clk.Now)
+
+	// FragTotal = 65535 with index 1: a single crafted fragment that, unbounded,
+	// would force a 65536-element slice-header allocation (~1 MiB) for one frame.
+	body, done := r.Add(reTestPhone, 7, 0xFFFF, 1, []byte("x"))
+	require.False(t, done, "oversized FragTotal must not complete a group")
+	require.Nil(t, body)
+	require.Equal(t, 0, r.Len(), "no group buffered — nothing allocated for a forged total")
+
+	// The cap boundary: total == maxFragTotal is accepted; total == maxFragTotal+1 is not.
+	_, done = r.Add(reTestPhone, 8, maxFragTotal+1, 1, []byte("x"))
+	require.False(t, done)
+	require.Equal(t, 0, r.Len(), "just over the cap is rejected, nothing allocated")
+
+	_, done = r.Add(reTestPhone, 9, maxFragTotal, 1, []byte("x"))
+	require.False(t, done) // incomplete (1 of maxFragTotal) but accepted into a group
+	require.Equal(t, 1, r.Len(), "exactly at the cap is accepted")
+}
+
 // TestReassemblyConcurrent: concurrent Add calls do not race or panic (the map is
 // mutex-guarded). Run under -race to catch data races.
 func TestReassemblyConcurrent(t *testing.T) {
