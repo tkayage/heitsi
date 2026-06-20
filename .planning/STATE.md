@@ -6,14 +6,14 @@ current_phase: 00
 current_phase_name: Foundations + Tenant/Partitioned Schema
 status: executing
 stopped_at: Phase 0 context gathered
-last_updated: "2026-06-20T08:07:07.402Z"
+last_updated: "2026-06-20T08:22:10.066Z"
 last_activity: 2026-06-20
 last_activity_desc: Phase 00 execution started
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 4
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 ## Current Position
 
 Phase: 00 (Foundations + Tenant/Partitioned Schema) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-06-20 — Phase 00 execution started
 
@@ -57,6 +57,7 @@ Progress: [░░░░░░░░░░] 0%
 *Updated after each plan completion*
 | Phase 00 P01 | 9min | 3 tasks | 23 files |
 | Phase 00 P02 | 16min | 3 tasks | 16 files |
+| Phase 00 P03 | 8min | 2 tasks | 18 files |
 
 ## Accumulated Context
 
@@ -76,6 +77,9 @@ Recent decisions affecting current work:
 - [Phase ?]: Partitioned telemetry uses composite PK (tenant_id, received_at, id) + explicit sequence (PG16-safe), pg_partman monthly RANGE premake 4
 - [Phase ?]: read_model gets ENABLE+FORCE RLS + tenant_isolation policy on app.tenant_id; gateway schema stays tenant_id-scoping only (D-09)
 - [Phase ?]: Cross-tenant assignment blocked at DB via UNIQUE(id,tenant_id) parents + composite child FKs (REF-02)
+- [Phase ?]: WithTenant (set_config app.tenant_id,true == SET LOCAL) is the mandatory tenant-context tx helper in packages/shared-config (00-03)
+- [Phase ?]: Tenant-scoped repositories take tenantID as a compile-time-mandatory sqlc param; uuid.NewV7 minting lives in the service layer (00-03)
+- [Phase ?]: Cross-module shared packages resolved via go.work only; verification command is go build github.com/heitsi/heitsi/... (00-03)
 
 ### Pending Todos
 
@@ -97,6 +101,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T08:06:35.672Z
+Last session: 2026-06-20T08:21:40.734Z
 Stopped at: Phase 0 context gathered
 Resume file: .planning/phases/00-foundations-tenant-partitioned-schema/00-CONTEXT.md
