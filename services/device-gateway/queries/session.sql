@@ -66,6 +66,22 @@ VALUES ($1, $2, 'online', $3, now())
 ON CONFLICT (tenant_id, device_id)
 DO UPDATE SET online_status = 'online', last_seen_at = EXCLUDED.last_seen_at, updated_at = now();
 
+-- name: GetActiveSession :one
+-- Rediscovery read (GW-07 crit 3): return the active (disconnected_at IS NULL)
+-- session for a device — including id and gateway_instance_id (the owning replica)
+-- — so a dispatcher can rediscover WHICH pod owns the live socket purely from the
+-- durable state (the net.Conn itself is never persisted). TENANT-SCOPED: tenant_id
+-- is the FIRST parameter (it returns a device's private session), so this read is
+-- composed inside WithTenant exactly like every other tenant-scoped query —
+-- distinct from the SweepStale* maintenance writes which are the sanctioned
+-- unscoped path. ORDER BY connected_at DESC LIMIT 1 picks the single active row
+-- and is served by device_connection_session_active_idx (migration 00008).
+SELECT id, gateway_instance_id, last_seen_at, status
+FROM gateway.device_connection_session
+WHERE tenant_id = $1 AND device_id = $2 AND disconnected_at IS NULL
+ORDER BY connected_at DESC
+LIMIT 1;
+
 -- name: SweepStaleSessions :execrows
 -- TENANT-UNSCOPED (sanctioned): flip every still-open session whose last_seen_at
 -- is older than the caller-supplied cutoff ($1 = now()-timeout, computed in Go) to

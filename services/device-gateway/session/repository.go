@@ -12,6 +12,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"time"
 
@@ -104,6 +105,59 @@ func (r *Repository) Close(ctx context.Context, tenantID, sessionID uuid.UUID) e
 			TenantID: toPgUUID(tenantID),
 		})
 	})
+}
+
+// ActiveSession is the durable, rediscoverable view of a device's open session
+// (GW-07 crit 3): which replica owns the live socket (GatewayInstanceID), the
+// session id, and its liveness columns. The live net.Conn is NEVER part of this
+// view — it is process-local (the per-pod Registry) and unserializable; only the
+// gateway_instance_id indirection crosses pods. GatewayInstanceID is "" when the
+// owning replica was not recorded (the column is nullable).
+type ActiveSession struct {
+	ID                uuid.UUID
+	GatewayInstanceID string
+	LastSeenAt        time.Time
+	Status            string
+}
+
+// GetActiveSession reads a device's active (disconnected_at IS NULL) session
+// TENANT-SCOPED via WithTenant — it returns a device's private session row, so it
+// is composed inside the tenant transaction exactly like every other tenant-scoped
+// read (NOT the unscoped sweep path). It returns (session, found, err): found is
+// false (no error) when the device has no open session. The owning
+// gateway_instance_id makes the socket-holding replica rediscoverable from
+// Postgres alone (crit 3) without ever persisting the live conn.
+func (r *Repository) GetActiveSession(ctx context.Context, tenantID, deviceID uuid.UUID) (ActiveSession, bool, error) {
+	var (
+		out   ActiveSession
+		found bool
+	)
+	err := sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).GetActiveSession(ctx, sqlc.GetActiveSessionParams{
+			TenantID: toPgUUID(tenantID),
+			DeviceID: toPgUUID(deviceID),
+		})
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return nil // not found is not an error
+			}
+			return qerr
+		}
+		found = true
+		out = ActiveSession{
+			ID:         uuid.UUID(row.ID.Bytes),
+			LastSeenAt: row.LastSeenAt.Time,
+			Status:     row.Status,
+		}
+		if row.GatewayInstanceID != nil {
+			out.GatewayInstanceID = *row.GatewayInstanceID
+		}
+		return nil
+	})
+	if err != nil {
+		return ActiveSession{}, false, err
+	}
+	return out, found, nil
 }
 
 // SweepStale flips every still-open session and every still-online latest-state

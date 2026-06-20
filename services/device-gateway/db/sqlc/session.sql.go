@@ -29,6 +29,47 @@ func (q *Queries) CloseSession(ctx context.Context, arg CloseSessionParams) erro
 	return err
 }
 
+const getActiveSession = `-- name: GetActiveSession :one
+SELECT id, gateway_instance_id, last_seen_at, status
+FROM gateway.device_connection_session
+WHERE tenant_id = $1 AND device_id = $2 AND disconnected_at IS NULL
+ORDER BY connected_at DESC
+LIMIT 1
+`
+
+type GetActiveSessionParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	DeviceID pgtype.UUID `json:"device_id"`
+}
+
+type GetActiveSessionRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	GatewayInstanceID *string            `json:"gateway_instance_id"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	Status            string             `json:"status"`
+}
+
+// Rediscovery read (GW-07 crit 3): return the active (disconnected_at IS NULL)
+// session for a device — including id and gateway_instance_id (the owning replica)
+// — so a dispatcher can rediscover WHICH pod owns the live socket purely from the
+// durable state (the net.Conn itself is never persisted). TENANT-SCOPED: tenant_id
+// is the FIRST parameter (it returns a device's private session), so this read is
+// composed inside WithTenant exactly like every other tenant-scoped query —
+// distinct from the SweepStale* maintenance writes which are the sanctioned
+// unscoped path. ORDER BY connected_at DESC LIMIT 1 picks the single active row
+// and is served by device_connection_session_active_idx (migration 00008).
+func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (GetActiveSessionRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSession, arg.TenantID, arg.DeviceID)
+	var i GetActiveSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.GatewayInstanceID,
+		&i.LastSeenAt,
+		&i.Status,
+	)
+	return i, err
+}
+
 const openSession = `-- name: OpenSession :exec
 
 INSERT INTO gateway.device_connection_session
