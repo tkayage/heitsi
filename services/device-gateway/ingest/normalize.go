@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"fmt"
+	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -171,12 +173,15 @@ func normalizeStatus(rd ResolvedDevice, loc *jt808.Location, receivedAt time.Tim
 // rawParams builds the InsertDeviceRawMessage params for a decoded frame. The full
 // escaped wire frame is persisted as raw_payload (the durability anchor — the
 // exact bytes received). tenant_id is filled by PersistMessage. messageType is the
-// hex JT808 message id; protocol marks the wire protocol family.
-func rawParams(rd ResolvedDevice, msg *jt808.Message, rawFrame []byte, receivedAt time.Time) sqlc.InsertDeviceRawMessageParams {
+// hex JT808 message id; protocol marks the wire protocol family. remoteAddr is the
+// connection's remote address ("host:port"); its host part is parsed into source_ip
+// for per-device source tracking (IN-01) — an unparseable address leaves source_ip
+// NULL rather than failing the insert.
+func rawParams(rd ResolvedDevice, msg *jt808.Message, rawFrame []byte, receivedAt time.Time, remoteAddr string) sqlc.InsertDeviceRawMessageParams {
 	protocol := "jt808"
 	msgType := messageTypeHex(msg.Header.MessageID)
 	seq := int64(msg.Header.Serial)
-	return sqlc.InsertDeviceRawMessageParams{
+	params := sqlc.InsertDeviceRawMessageParams{
 		DeviceID:        toPgUUID(rd.DeviceID),
 		Protocol:        &protocol,
 		MessageType:     &msgType,
@@ -184,6 +189,29 @@ func rawParams(rd ResolvedDevice, msg *jt808.Message, rawFrame []byte, receivedA
 		RawPayload:      rawFrame,
 		ReceivedAt:      pgtype.Timestamptz{Time: receivedAt, Valid: true},
 	}
+	if ip, ok := parseSourceIP(remoteAddr); ok {
+		params.SourceIp = &ip
+	}
+	return params
+}
+
+// parseSourceIP extracts the host portion of a "host:port" remote address and
+// parses it into a netip.Addr for the device_raw_message.source_ip column. It
+// tolerates a bare host (no port) and returns ok=false for an empty or
+// unparseable address so the caller leaves source_ip NULL rather than erroring.
+func parseSourceIP(remoteAddr string) (netip.Addr, bool) {
+	if remoteAddr == "" {
+		return netip.Addr{}, false
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr, true
 }
 
 // messageTypeHex renders a JT808 message id as a 0x-prefixed 4-hex-digit string

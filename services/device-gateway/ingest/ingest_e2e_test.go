@@ -100,6 +100,15 @@ func TestIngestEndToEnd(t *testing.T) {
 	// The position row links back to the exact raw packet it was decoded from.
 	require.Equal(t, rawID, posRawID, "position.raw_message_id == raw.id (one tx linkage)")
 
+	// source_ip is populated from the connection's remote address (IN-01): the
+	// loopback dial resolves to 127.0.0.1, so the column is non-NULL.
+	var sourceIP *string
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT host(source_ip) FROM gateway.device_raw_message WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&sourceIP))
+	require.NotNil(t, sourceIP, "source_ip is persisted from the remote address (IN-01)")
+	require.Equal(t, "127.0.0.1", *sourceIP)
+
 	// gps_time is the BCD GMT+8 device time converted to UTC (GW-10 end-to-end).
 	require.Equal(t, time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC), gpsTime.UTC())
 }

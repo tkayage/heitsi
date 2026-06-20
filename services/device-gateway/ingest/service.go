@@ -86,7 +86,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		// NEVER ACKed and never normalized). Truly unidentifiable frames are
 		// dropped by surfacing the error so the TCP layer logs + closes.
 		if errors.Is(err, jt808.ErrChecksum) {
-			return nil, s.persistParseError(ctx, inner, rawFrame, serverTime, err)
+			return nil, s.persistParseError(ctx, inner, rawFrame, serverTime, remoteAddr, err)
 		}
 		return nil, err
 	}
@@ -107,13 +107,13 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	// raw persist fails we return the error and do NOT ACK.
 	switch msg.Header.MessageID {
 	case msgIDRegister:
-		raw := rawParams(rd, msg, rawFrame, serverTime)
+		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
 			return nil, err // not persisted -> do not ACK
 		}
 		return s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
 	case msgIDAuth, msgIDHeartbeat:
-		raw := rawParams(rd, msg, rawFrame, serverTime)
+		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
 			return nil, err // not persisted -> do not ACK
 		}
@@ -131,7 +131,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	fragmented := msg.Header.Fragmented
 	var fragRawID int64
 	if fragmented {
-		raw := rawParams(rd, msg, rawFrame, serverTime)
+		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		id, perr := s.repo.PersistRaw(ctx, rd.TenantID, raw)
 		if perr != nil {
 			return nil, perr // fragment not persisted -> do not buffer, do not ACK
@@ -150,7 +150,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	// atomically; for a completed fragment group the raw rows already exist (one
 	// per fragment) and PersistEvents links the events to the final fragment's raw.
 	var (
-		raw       = rawParams(rd, msg, rawFrame, serverTime)
+		raw       = rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		positions []sqlc.InsertDevicePositionEventParams
 		alarms    []sqlc.InsertDeviceAlarmEventParams
 		statuses  []sqlc.InsertDeviceStatusEventParams
@@ -211,7 +211,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 // device is unregistered, nothing is persisted and the cause is surfaced for the
 // log+drop path — a frame with no resolvable tenant cannot be stored
 // (device_raw_message.tenant_id is NOT NULL).
-func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, cause error) error {
+func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, remoteAddr string, cause error) error {
 	// Parse the header WITHOUT the checksum guarantee so we can resolve the tenant.
 	// The trailing checksum byte is part of the payload here, but ParseMessage only
 	// reads the header fields, so a corrupt checksum does not block header parsing.
@@ -223,7 +223,7 @@ func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte,
 	if rerr != nil {
 		return cause // unregistered/unknown device: log + drop, never persist
 	}
-	raw := rawParams(rd, msg, rawFrame, serverTime)
+	raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 	pe := parseErrorMarker
 	raw.MessageType = &pe // mark the raw row as a parse error (no normalized event)
 	if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
