@@ -1,0 +1,163 @@
+package api
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// TestRequireRole proves the thin RBAC gate (TEN-03 / threat T-00-08): a request
+// whose context carries an allowed role passes (200); a disallowed role and a
+// missing role are both rejected (403). The missing-role case is the critical
+// elevation-of-privilege guard.
+func TestRequireRole(t *testing.T) {
+	// ok is the protected handler; it only runs if RequireRole admits the request.
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	guarded := RequireRole("admin")(ok)
+
+	cases := []struct {
+		name     string
+		role     string
+		hasRole  bool
+		wantCode int
+	}{
+		{name: "admin passes", role: "admin", hasRole: true, wantCode: http.StatusOK},
+		{name: "viewer rejected", role: "viewer", hasRole: true, wantCode: http.StatusForbidden},
+		{name: "missing role rejected", hasRole: false, wantCode: http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/admin/ping", nil)
+			if tc.hasRole {
+				ctx := context.WithValue(req.Context(), roleKey{}, tc.role)
+				req = req.WithContext(ctx)
+			}
+			rec := httptest.NewRecorder()
+			guarded.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("role=%q hasRole=%v: got %d, want %d", tc.role, tc.hasRole, rec.Code, tc.wantCode)
+			}
+		})
+	}
+}
+
+// TestTenantContext proves the tenant-context seam: a request carrying the
+// X-Tenant-ID header exposes the resolved tenant_id via TenantFromContext, and a
+// request lacking it leaves TenantFromContext reporting absence so a downstream
+// handler can detect it.
+func TestTenantContext(t *testing.T) {
+	wantTenant := uuid.Must(uuid.NewV7())
+
+	t.Run("resolves tenant from header", func(t *testing.T) {
+		var gotID uuid.UUID
+		var gotOK bool
+		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			gotID, gotOK = TenantFromContext(r.Context())
+		})
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(tenantHeader, wantTenant.String())
+		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+
+		if !gotOK {
+			t.Fatal("expected tenant context to be present")
+		}
+		if gotID != wantTenant {
+			t.Fatalf("tenant id: got %s, want %s", gotID, wantTenant)
+		}
+	})
+
+	t.Run("absent tenant is detectable", func(t *testing.T) {
+		var gotOK bool
+		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, gotOK = TenantFromContext(r.Context())
+		})
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+
+		if gotOK {
+			t.Fatal("expected no tenant context when header absent")
+		}
+	})
+
+	t.Run("role seam resolves alongside tenant", func(t *testing.T) {
+		var gotRole string
+		var gotOK bool
+		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			gotRole, gotOK = RoleFromContext(r.Context())
+		})
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(roleHeader, "admin")
+		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+
+		if !gotOK || gotRole != "admin" {
+			t.Fatalf("role from context: got %q (ok=%v), want admin", gotRole, gotOK)
+		}
+	})
+}
+
+// TestCorrelationHeader proves OBS-02 end-to-end through the full Handler: a
+// request flowing through the router (correlation-ID mounted first) responds
+// with an X-Correlation-ID header, both echoing an inbound id and minting one
+// when absent.
+func TestCorrelationHeader(t *testing.T) {
+	srv := Handler(&HandlerConfig{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Pool:   nil,
+	})
+
+	t.Run("mints a correlation id when absent", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if got := rec.Header().Get("X-Correlation-ID"); got == "" {
+			t.Fatal("expected a minted X-Correlation-ID on the response")
+		}
+	})
+
+	t.Run("echoes an inbound correlation id", func(t *testing.T) {
+		const want = "trace-abc-123"
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Header.Set("X-Correlation-ID", want)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if got := rec.Header().Get("X-Correlation-ID"); got != want {
+			t.Fatalf("X-Correlation-ID: got %q, want %q", got, want)
+		}
+	})
+}
+
+// TestRequireRoleThroughRouter proves the role gate is wired into the full
+// Handler: with no role context the protected /admin/ping route returns 403,
+// and with an admin role (via the X-Role seam header) it returns 200.
+func TestRequireRoleThroughRouter(t *testing.T) {
+	srv := Handler(&HandlerConfig{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Pool:   nil,
+	})
+
+	t.Run("no role is forbidden", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/ping", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("got %d, want 403", rec.Code)
+		}
+	})
+
+	t.Run("admin role passes", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/ping", nil)
+		req.Header.Set(roleHeader, "admin")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("got %d, want 200", rec.Code)
+		}
+	})
+}
