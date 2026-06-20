@@ -38,12 +38,14 @@ func TestDeviceRepository(t *testing.T) {
 	tenantB := uuid.Must(uuid.NewV7())
 	const sharedSerial = "MC105-SHARED-SERIAL"
 
-	// Seed two tenants, each owning a device on the SAME serial.
+	// Seed two tenants, each owning a device on the SAME serial. IDs are minted
+	// here as UUIDv7 (the service mints them in production; the repository takes
+	// an explicit id so it stays a thin, deterministic sqlc wrapper).
 	seedTenant(t, ctx, pool, tenantA)
 	seedTenant(t, ctx, pool, tenantB)
-	devA, err := repo.Create(ctx, tenantA, sharedSerial)
+	devA, err := repo.Create(ctx, tenantA, uuid.Must(uuid.NewV7()), sharedSerial)
 	require.NoError(t, err)
-	devB, err := repo.Create(ctx, tenantB, sharedSerial)
+	devB, err := repo.Create(ctx, tenantB, uuid.Must(uuid.NewV7()), sharedSerial)
 	require.NoError(t, err)
 	require.NotEqual(t, devA.ID, devB.ID)
 
