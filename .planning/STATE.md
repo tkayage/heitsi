@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 01
-current_phase_name: gateway-codec-ingest-write-path
+current_phase: 02
+current_phase_name: gateway-state-sessions
 status: executing
 stopped_at: Phase 02 context gathered (CONTEXT.md ready)
-last_updated: "2026-06-20T19:11:54.975Z"
+last_updated: "2026-06-20T19:26:09.080Z"
 last_activity: 2026-06-20
-last_activity_desc: Phase 01 execution started
+last_activity_desc: Phase 02 execution started
 progress:
   total_phases: 6
   completed_phases: 2
-  total_plans: 8
-  completed_plans: 8
+  total_plans: 11
+  completed_plans: 9
   percent: 33
 ---
 
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-20)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 01 — gateway-codec-ingest-write-path
+**Current focus:** Phase 02 — gateway-state-sessions
 
 ## Current Position
 
-Phase: 01 (gateway-codec-ingest-write-path) — EXECUTING
-Plan: 4 of 4
+Phase: 02 (gateway-state-sessions) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-06-20 — Phase 01 execution started
+Last activity: 2026-06-20 — Phase 02 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -63,6 +63,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P02 | 3min | 2 tasks | 6 files |
 | Phase 01 P03 | 7min | 3 tasks | 14 files |
 | Phase 01 P04 | 14min | 3 tasks | 12 files |
+| Phase 02 P01 | 10min | 5 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -93,6 +94,10 @@ Recent decisions affecting current work:
 - [Phase ?]: 01-03: PersistMessage takes sqlc param structs directly; normalize builds them (one mapping layer)
 - [Phase ?]: 01-03: device-side 0x0200 encoders added to jt808 so simulator + e2e reuse the proven encode path
 - [Phase ?]: 01-03: tcp.Server runs alongside HTTP server sharing the shutdown context; ACK only after WithTenant commit (GW-08)
+- [Phase ?]: [02-01]: online_status DERIVED from last_seen_at + persisted in Postgres (GW-07 crit 1); no in-memory liveness map
+- [Phase ?]: [02-01]: ingest.Handle returns HandleResult{Resolved,TenantID,DeviceID,TouchErr} so tcp.handleConn opens a session on first resolvable frame, closes on disconnect (best-effort, never suppresses ACK)
+- [Phase ?]: [02-01]: session toucher injected via optional interface-typed WithSession setter (no import cycle); session.Close uses context.WithoutCancel
+- [Phase ?]: [02-01]: migration 00008 adds device_connection_session_lastseen_idx — the one sanctioned non-tenant-leading partial index for the all-tenant sweep (cf. UNIQUE(serial) in 00007)
 
 ### Pending Todos
 
@@ -114,6 +119,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20 (resumed)
+Last session: 2026-06-20T19:25:42.589Z
 Stopped at: Session resumed — Phase 01 complete & verified; Phase 02 discussed (CONTEXT.md ready) — proceeding to plan Phase 02
 Resume file: .planning/phases/02-gateway-state-sessions/02-CONTEXT.md
