@@ -153,13 +153,22 @@ type Batch struct {
 	Count int
 	Type  byte // 0 = normal, 1 = blind-spot supplement
 	Items []Location
+	// TrailingBytes is the number of unparsed bytes left after the declared count
+	// of items was consumed (off != len(body)). It is normally 0; a non-zero value
+	// means the device declared FEWER items than the body actually carried, so the
+	// trailing data was silently dropped (a possible device/codec drift). It is
+	// surfaced (not an error) so callers can log it and make the silent data loss
+	// observable (WR-03).
+	TrailingBytes int
 }
 
 // DecodeBatch decodes a 0x0704 batch: count(2) + type(1) + count*[length(2) +
 // 0x0200-style item]. It is walked by the body's own count and per-item length
 // prefixes — NOT the header's 10-bit body length, which saturates at 1023
 // (Pitfall 5). Item lengths are bounded against the real body extent so a forged
-// count/length cannot over-read (T-01-03).
+// count/length cannot over-read (T-01-03). Trailing bytes beyond the declared
+// count are not an error (a device under-reporting count) but are recorded in
+// Batch.TrailingBytes so the caller can observe the dropped data (WR-03).
 func DecodeBatch(body []byte) (*Batch, error) {
 	if len(body) < 3 {
 		return nil, ErrShortBody
@@ -182,6 +191,11 @@ func DecodeBatch(body []byte) (*Batch, error) {
 		}
 		b.Items = append(b.Items, *item)
 		off += n
+	}
+	// Trailing bytes beyond the declared count: the device reported fewer items
+	// than the body carried. Record (don't reject) so the caller can log the drift.
+	if off != len(body) {
+		b.TrailingBytes = len(body) - off
 	}
 	return b, nil
 }

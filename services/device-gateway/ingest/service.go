@@ -149,6 +149,15 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	// For a non-fragmented frame, PersistMessage writes the raw row + events
 	// atomically; for a completed fragment group the raw rows already exist (one
 	// per fragment) and PersistEvents links the events to the final fragment's raw.
+	//
+	// received_at semantics (WR-04): serverTime is the single receive timestamp
+	// captured once in the TCP layer for THIS inbound frame. It is the partition key
+	// (NOT NULL) and is reused for every position/alarm/status row a single message
+	// produces (e.g. all N rows of a batch share one received_at). For a reassembled
+	// multi-packet message it is the receive time of the COMPLETING fragment — by
+	// design (the data isn't durable until the group completes), not the earlier
+	// fragments' arrival times. gps_time (the device's own BCD GMT+8 time, decoded
+	// to UTC) is a separate, always-valid field and is what time-routed tables key on.
 	var (
 		raw       = rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
 		positions []sqlc.InsertDevicePositionEventParams
