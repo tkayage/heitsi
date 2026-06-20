@@ -22,16 +22,16 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 
 ### Device Gateway
 
-- [ ] **GW-01**: Gateway accepts device TCP connections and decodes JT/T 808 messages across 2011/2013/2019 versions
+- [x] **GW-01**: Gateway accepts device TCP connections and decodes JT/T 808 messages across 2011/2013/2019 versions
 - [ ] **GW-02**: Gateway persists every inbound raw packet to device_raw_message before any processing
 - [ ] **GW-03**: Gateway normalizes telemetry into position / alarm / status / AI / video event tables
-- [ ] **GW-04**: Gateway verifies the JT808 frame checksum against the unescaped payload (not the escaped buffer)
+- [x] **GW-04**: Gateway verifies the JT808 frame checksum against the unescaped payload (not the escaped buffer)
 - [ ] **GW-05**: Gateway reassembles multi-packet / segmented messages correctly with bounded memory and a TTL
-- [ ] **GW-06**: Gateway enforces a maximum frame length to prevent unbounded buffer growth from malformed streams
+- [x] **GW-06**: Gateway enforces a maximum frame length to prevent unbounded buffer growth from malformed streams
 - [ ] **GW-07**: Gateway tracks device connection sessions and online/offline state durably (restart-safe, not in-memory only)
 - [ ] **GW-08**: Gateway sends protocol acknowledgements to devices promptly after persisting raw payloads
-- [ ] **GW-09**: Gateway codec correctness is validated against a captured real MC105 frame (negotiated version, decoded coordinates, time)
-- [ ] **GW-10**: Gateway converts device-local timestamps to UTC during normalization
+- [x] **GW-09**: Gateway codec correctness is validated against a captured real MC105 frame (negotiated version, decoded coordinates, time)
+- [x] **GW-10**: Gateway converts device-local timestamps to UTC during normalization
 
 ### Device Commands
 
@@ -160,15 +160,15 @@ Each v1 requirement maps to exactly one phase.
 | REF-02 | Phase 0 | Complete |
 | OBS-01 | Phase 0 | Complete |
 | OBS-02 | Phase 0 | Complete |
-| GW-01 | Phase 1 | Pending |
+| GW-01 | Phase 1 | Complete |
 | GW-02 | Phase 1 | Pending |
 | GW-03 | Phase 1 | Pending |
-| GW-04 | Phase 1 | Pending |
+| GW-04 | Phase 1 | Complete |
 | GW-05 | Phase 1 | Pending |
-| GW-06 | Phase 1 | Pending |
+| GW-06 | Phase 1 | Complete |
 | GW-08 | Phase 1 | Pending |
-| GW-09 | Phase 1 | Pending |
-| GW-10 | Phase 1 | Pending |
+| GW-09 | Phase 1 | Complete |
+| GW-10 | Phase 1 | Complete |
 | SIM-01 | Phase 1 | Pending |
 | SIM-02 | Phase 1 | Pending |
 | GW-07 | Phase 2 | Pending |
