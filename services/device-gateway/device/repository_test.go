@@ -36,25 +36,32 @@ func TestDeviceRepository(t *testing.T) {
 
 	tenantA := uuid.Must(uuid.NewV7())
 	tenantB := uuid.Must(uuid.NewV7())
-	const sharedSerial = "MC105-SHARED-SERIAL"
+	// Each physical device serial belongs to exactly one tenant — gateway tenant
+	// resolution depends on a GLOBAL UNIQUE(serial) (migration 00007), so the two
+	// tenants must own DISTINCT serials. Tenant-scoping is still proven below:
+	// tenant B cannot read tenant A's device even by A's serial.
+	const serialA = "MC105-SERIAL-A"
+	const serialB = "MC105-SERIAL-B"
 
-	// Seed two tenants, each owning a device on the SAME serial. IDs are minted
-	// here as UUIDv7 (the service mints them in production; the repository takes
-	// an explicit id so it stays a thin, deterministic sqlc wrapper).
+	// IDs are minted here as UUIDv7 (the service mints them in production; the
+	// repository takes an explicit id so it stays a thin, deterministic sqlc wrapper).
 	seedTenant(t, ctx, pool, tenantA)
 	seedTenant(t, ctx, pool, tenantB)
-	devA, err := repo.Create(ctx, tenantA, uuid.Must(uuid.NewV7()), sharedSerial)
+	devA, err := repo.Create(ctx, tenantA, uuid.Must(uuid.NewV7()), serialA)
 	require.NoError(t, err)
-	devB, err := repo.Create(ctx, tenantB, uuid.Must(uuid.NewV7()), sharedSerial)
+	devB, err := repo.Create(ctx, tenantB, uuid.Must(uuid.NewV7()), serialB)
 	require.NoError(t, err)
 	require.NotEqual(t, devA.ID, devB.ID)
 
-	t.Run("GetBySerial returns only the requesting tenant's device", func(t *testing.T) {
-		got, err := repo.GetBySerial(ctx, tenantA, sharedSerial)
+	t.Run("GetBySerial is tenant-scoped: returns own device, not another tenant's serial", func(t *testing.T) {
+		got, err := repo.GetBySerial(ctx, tenantA, serialA)
 		require.NoError(t, err)
 		require.Equal(t, devA.ID, got.ID)
 		require.Equal(t, tenantA, got.TenantID)
-		require.NotEqual(t, devB.ID, got.ID)
+
+		// Tenant B's serial exists globally, but tenant A's scoped query must not see it.
+		_, err = repo.GetBySerial(ctx, tenantA, serialB)
+		require.Error(t, err, "tenant A must not resolve tenant B's serial via the tenant-scoped query")
 	})
 
 	t.Run("GetByID is tenant-scoped: tenant B cannot fetch tenant A's device", func(t *testing.T) {

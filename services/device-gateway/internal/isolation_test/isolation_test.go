@@ -1,8 +1,11 @@
 // Package isolation_test holds the phase's gating proof (ROADMAP Success
-// Criterion 1 / TEN-05): two tenants that share the same device serial cannot
-// read each other's read_model data. It exercises the full vertical slice —
-// schema → FORCE RLS policy → WithTenant(set_config app.tenant_id) — end to end
-// against the real migrated database.
+// Criterion 1 / TEN-05): two tenants cannot read each other's read_model data.
+// It exercises the full vertical slice — schema → FORCE RLS policy →
+// WithTenant(set_config app.tenant_id) — end to end against the real migrated
+// database. Each tenant owns its own device (serials are globally unique per
+// migration 00007, so a physical device belongs to exactly one tenant); the
+// isolation guarantee under test is RLS on the read_model location rows, which
+// is independent of the device serial.
 package isolation_test
 
 import (
@@ -19,9 +22,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTenantIsolation provisions tenant A and tenant B, each owning a device on
-// the SAME serial "MC105-SHARED-SERIAL" plus one read_model.vehicle_latest_location
-// row, then proves neither tenant can read the other's row.
+// TestTenantIsolation provisions tenant A and tenant B, each owning its own
+// device (distinct serials — global UNIQUE(serial), migration 00007) plus one
+// read_model.vehicle_latest_location row, then proves neither tenant can read
+// the other's row.
 //
 // Crucially the read path connects as the NON-OWNER heitsi_app role: FORCE ROW
 // LEVEL SECURITY still lets a BYPASSRLS/superuser role through, so the proof is
@@ -51,11 +55,15 @@ func TestTenantIsolation(t *testing.T) {
 
 	tA := uuid.Must(uuid.NewV7())
 	tB := uuid.Must(uuid.NewV7())
-	const sharedSerial = "MC105-SHARED-SERIAL"
+	// Distinct serials per tenant: serial is globally unique (00007), so a single
+	// physical device cannot belong to two tenants. RLS — not serial collision —
+	// is what isolates the location rows below.
+	const serialA = "MC105-ISOLATION-A"
+	const serialB = "MC105-ISOLATION-B"
 
-	// Two tenants, each with a device on the shared serial and one location row.
-	vehA := seedTenantWithDeviceAndLocation(t, ctx, adminPool, appPool, tA, sharedSerial)
-	vehB := seedTenantWithDeviceAndLocation(t, ctx, adminPool, appPool, tB, sharedSerial)
+	// Two tenants, each with its own device and one location row.
+	vehA := seedTenantWithDeviceAndLocation(t, ctx, adminPool, appPool, tA, serialA)
+	vehB := seedTenantWithDeviceAndLocation(t, ctx, adminPool, appPool, tB, serialB)
 
 	// Positive: tenant A sees exactly its own row, never tenant B's.
 	rowsA := listAsTenant(t, ctx, appPool, tA)
