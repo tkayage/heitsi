@@ -6,14 +6,14 @@ current_phase: 01
 current_phase_name: gateway-codec-ingest-write-path
 status: executing
 stopped_at: Phase 0 context gathered
-last_updated: "2026-06-20T15:06:11.570Z"
+last_updated: "2026-06-20T15:11:57.872Z"
 last_activity: 2026-06-20
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 6
   completed_phases: 1
   total_plans: 8
-  completed_plans: 5
+  completed_plans: 6
   percent: 17
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 ## Current Position
 
 Phase: 01 (gateway-codec-ingest-write-path) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-06-20 — Phase 01 execution started
 
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 00 P03 | 8min | 2 tasks | 18 files |
 | Phase 00 P04 | 7 | 3 tasks | 11 files |
 | Phase 01 P01 | 18min | 3 tasks | 16 files |
+| Phase 01 P02 | 3min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -86,6 +87,7 @@ Recent decisions affecting current work:
 - [Phase ?]: Service template locked: composition-root main.go (config to slog to pgxpool to api.HandlerConfig to Chi to serve), Chi v5, health/ready split, correlation-ID-first middleware, RequireRole RBAC gate (00-04)
 - [Phase ?]: jt808 codec: manual bufio.Reader frame reader (not Scanner), MaxFrameLen 64KiB + resync (GW-06)
 - [Phase ?]: 0x0102 auth decoded as body ASCII string; golden frame bodyLen 10 authCode '1147794261' (ground truth over plan's stated bodyLen 12)
+- [Phase ?]: Global UNIQUE(serial) added alongside kept UNIQUE(tenant_id,serial); GetDeviceBySerialAny is the one tenant-unscoped read (tenant is the output)
 
 ### Pending Todos
 
@@ -107,6 +109,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T15:05:52.327Z
+Last session: 2026-06-20T15:11:51.767Z
 Stopped at: Phase 0 context gathered
 Resume file: .planning/phases/00-foundations-tenant-partitioned-schema/00-CONTEXT.md

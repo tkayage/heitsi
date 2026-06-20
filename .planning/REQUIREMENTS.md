@@ -23,8 +23,8 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 ### Device Gateway
 
 - [x] **GW-01**: Gateway accepts device TCP connections and decodes JT/T 808 messages across 2011/2013/2019 versions
-- [ ] **GW-02**: Gateway persists every inbound raw packet to device_raw_message before any processing
-- [ ] **GW-03**: Gateway normalizes telemetry into position / alarm / status / AI / video event tables
+- [x] **GW-02**: Gateway persists every inbound raw packet to device_raw_message before any processing
+- [x] **GW-03**: Gateway normalizes telemetry into position / alarm / status / AI / video event tables
 - [x] **GW-04**: Gateway verifies the JT808 frame checksum against the unescaped payload (not the escaped buffer)
 - [ ] **GW-05**: Gateway reassembles multi-packet / segmented messages correctly with bounded memory and a TTL
 - [x] **GW-06**: Gateway enforces a maximum frame length to prevent unbounded buffer growth from malformed streams
@@ -161,8 +161,8 @@ Each v1 requirement maps to exactly one phase.
 | OBS-01 | Phase 0 | Complete |
 | OBS-02 | Phase 0 | Complete |
 | GW-01 | Phase 1 | Complete |
-| GW-02 | Phase 1 | Pending |
-| GW-03 | Phase 1 | Pending |
+| GW-02 | Phase 1 | Complete |
+| GW-03 | Phase 1 | Complete |
 | GW-04 | Phase 1 | Complete |
 | GW-05 | Phase 1 | Pending |
 | GW-06 | Phase 1 | Complete |
