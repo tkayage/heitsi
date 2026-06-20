@@ -215,6 +215,47 @@ func TestIngestFragmentedMessageRawPersistence(t *testing.T) {
 	require.Equal(t, time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC), gpsTime.UTC())
 }
 
+// TestResolveTenantGuards proves WR-05: ResolveTenant rejects an unregistered
+// serial with ErrUnregisteredDevice and resolves a registered one to its owning
+// (device, tenant). The :many lookup's explicit len(rows) > 1 -> ErrAmbiguousDevice
+// branch cannot be exercised through the DB (the global UNIQUE(serial) constraint
+// makes multiplicity impossible — proven by the schema_test), so this asserts the
+// reachable guards; the ambiguous branch is a real, compiled defense for the
+// constraint-dropped case.
+func TestResolveTenantGuards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping container-backed resolve-tenant test in -short mode")
+	}
+	ctx := context.Background()
+
+	adminDSN, _ := testsupport.StartPostgres(t)
+	testsupport.Migrate(t, ctx, adminDSN)
+
+	pool, err := pgxpool.New(ctx, adminDSN)
+	require.NoError(t, err)
+	defer pool.Close()
+
+	repo := ingest.NewRepository(pool)
+
+	// Unregistered serial -> ErrUnregisteredDevice (nothing seeded yet).
+	_, err = repo.ResolveTenant(ctx, devicePhone)
+	require.ErrorIs(t, err, ingest.ErrUnregisteredDevice, "unknown serial must reject")
+
+	// Seed the device, then the same serial resolves to its (device, tenant).
+	tenantID := uuid.Must(uuid.NewV7())
+	deviceID := uuid.Must(uuid.NewV7())
+	seedTenant(t, ctx, pool, tenantID)
+	_, err = pool.Exec(ctx,
+		"INSERT INTO gateway.devices (id, tenant_id, serial) VALUES ($1, $2, $3)",
+		deviceID, tenantID, devicePhone)
+	require.NoError(t, err)
+
+	rd, err := repo.ResolveTenant(ctx, devicePhone)
+	require.NoError(t, err)
+	require.Equal(t, deviceID, rd.DeviceID)
+	require.Equal(t, tenantID, rd.TenantID)
+}
+
 // sendGoldenLocation dials the gateway, sends the captured-MC105 0x0200 location
 // frame (reusing the jt808 encode path — no hand-rolled bytes), and returns the
 // gateway's reply (the 0x8001 ACK inner bytes).

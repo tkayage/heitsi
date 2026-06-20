@@ -45,18 +45,30 @@ type ResolvedDevice struct {
 
 // ResolveTenant looks up the device by its gateway-facing serial (the JT808
 // terminal phone) via the single sanctioned tenant-unscoped read,
-// GetDeviceBySerialAny. The global UNIQUE(serial) constraint guarantees at most
-// one row, so a found row resolves unambiguously to one (device, tenant). Zero
-// rows maps to ErrUnregisteredDevice — the caller logs + drops the frame and does
-// NOT persist it (device_raw_message.tenant_id is NOT NULL).
+// GetDeviceBySerialAny (a :many query). The global UNIQUE(serial) constraint
+// makes >1 rows physically impossible, but the multiplicity is checked EXPLICITLY
+// here (WR-05): zero rows -> ErrUnregisteredDevice, more than one -> a real
+// ErrAmbiguousDevice rejection rather than silently resolving the first arbitrary
+// row (which would be a cross-tenant leak if the constraint were ever dropped).
+// In both reject cases the caller logs + drops the frame and does NOT persist it
+// (device_raw_message.tenant_id is NOT NULL).
 func (r *Repository) ResolveTenant(ctx context.Context, serial string) (ResolvedDevice, error) {
-	row, err := r.q.GetDeviceBySerialAny(ctx, serial)
+	rows, err := r.q.GetDeviceBySerialAny(ctx, serial)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ResolvedDevice{}, ErrUnregisteredDevice
 		}
 		return ResolvedDevice{}, err
 	}
+	switch len(rows) {
+	case 0:
+		return ResolvedDevice{}, ErrUnregisteredDevice
+	case 1:
+		// fall through to the single-row mapping below
+	default:
+		return ResolvedDevice{}, ErrAmbiguousDevice
+	}
+	row := rows[0]
 	rd := ResolvedDevice{
 		DeviceID: row.ID.Bytes,
 		TenantID: row.TenantID.Bytes,

@@ -16,9 +16,14 @@ var (
 	// rows in gateway.devices. The frame is structured-logged and dropped — NOT
 	// persisted (tenant_id is NOT NULL) and NOT ACKed (CONTEXT GW-02 reconciliation).
 	ErrUnregisteredDevice = errors.New("ingest: device serial not registered")
-	// ErrAmbiguousDevice reports a serial resolving to multiple tenants. The global
-	// UNIQUE(serial) migration (00007) makes this physically impossible; it exists
-	// as a defensive sentinel for the resolution contract.
+	// ErrAmbiguousDevice reports a serial resolving to MORE THAN ONE device/tenant.
+	// The global UNIQUE(serial) migration (00007) makes this physically impossible
+	// today, but ResolveTenant checks multiplicity explicitly (the lookup is a
+	// :many query) and returns this sentinel on len(rows) > 1 rather than silently
+	// resolving the first arbitrary row — a real defense that would catch a
+	// cross-tenant collision if the constraint were ever dropped (WR-05). The TCP
+	// layer treats it like any other resolve failure: log + drop, never persist,
+	// never ACK.
 	ErrAmbiguousDevice = errors.New("ingest: device serial resolves to multiple tenants")
 	// ErrUnsupportedForWrite reports a successfully-decoded frame whose message type
 	// has no normalized write-path (telemetry handled: 0x0200 location, 0x0704

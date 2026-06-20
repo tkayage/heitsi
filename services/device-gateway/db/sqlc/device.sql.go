@@ -98,7 +98,7 @@ func (q *Queries) GetDeviceBySerial(ctx context.Context, arg GetDeviceBySerialPa
 	return i, err
 }
 
-const getDeviceBySerialAny = `-- name: GetDeviceBySerialAny :one
+const getDeviceBySerialAny = `-- name: GetDeviceBySerialAny :many
 SELECT id, tenant_id, vehicle_id, serial, created_at
 FROM gateway.devices
 WHERE serial = $1
@@ -110,19 +110,35 @@ WHERE serial = $1
 // tenant, so tenant_id is the OUTPUT of this lookup, not an input. Resolves a
 // JT/T 808 device serial to its owning (device_id, tenant_id) so the caller can
 // then enter WithTenant. Migration 00007's global UNIQUE (serial) guarantees at
-// most one row: 0 rows -> reject + close the connection (device not registered);
-// >1 rows is physically impossible. serial is a bound parameter ($1), never
-// interpolated, so it remains injection-safe (T-01-06). NEVER add a tenant_id
-// predicate here — that would defeat the purpose of the bootstrap resolution.
-func (q *Queries) GetDeviceBySerialAny(ctx context.Context, serial string) (GatewayDevice, error) {
-	row := q.db.QueryRow(ctx, getDeviceBySerialAny, serial)
-	var i GatewayDevice
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.VehicleID,
-		&i.Serial,
-		&i.CreatedAt,
-	)
-	return i, err
+// most one row, but this is intentionally :many so the resolver can EXPLICITLY
+// reject len(rows) > 1 with ErrAmbiguousDevice (WR-05) rather than silently
+// returning the first arbitrary row if that constraint were ever dropped — a
+// real defense, not one relying solely on the DB constraint. 0 rows ->
+// ErrUnregisteredDevice (reject + close). serial is a bound parameter ($1),
+// never interpolated, so it remains injection-safe (T-01-06). NEVER add a
+// tenant_id predicate here — that would defeat the bootstrap resolution.
+func (q *Queries) GetDeviceBySerialAny(ctx context.Context, serial string) ([]GatewayDevice, error) {
+	rows, err := q.db.Query(ctx, getDeviceBySerialAny, serial)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayDevice
+	for rows.Next() {
+		var i GatewayDevice
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.VehicleID,
+			&i.Serial,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
