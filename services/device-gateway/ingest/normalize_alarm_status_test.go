@@ -40,7 +40,7 @@ func TestNormalizeAlarmFromAlarmSign(t *testing.T) {
 	require.NoError(t, err)
 
 	rd := ResolvedDevice{DeviceID: uuid.Must(uuid.NewV7()), TenantID: uuid.Must(uuid.NewV7())}
-	a, ok := normalizeAlarm(rd, loc, []byte("rawframe"), time.Date(2026, 6, 20, 15, 0, 0, 0, time.UTC))
+	a, ok := normalizeAlarm(rd, loc, time.Date(2026, 6, 20, 15, 0, 0, 0, time.UTC))
 	require.True(t, ok, "an alarm bit must yield an alarm row")
 
 	require.NotNil(t, a.AlarmType)
@@ -59,8 +59,9 @@ func TestNormalizeAlarmFromAlarmSign(t *testing.T) {
 	// event_time is the BCD GMT+8 device time converted to UTC (GW-10).
 	require.True(t, a.EventTime.Valid)
 	require.Equal(t, time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC), a.EventTime.Time.UTC())
-	// raw_payload carries the frame for forensic linkage.
-	require.Equal(t, []byte("rawframe"), a.RawPayload)
+	// raw_payload (jsonb) is left NULL — the verbatim wire bytes live in the raw
+	// device_raw_message.raw_payload (bytea), linked via raw_message_id.
+	require.Nil(t, a.RawPayload)
 }
 
 // TestNormalizeAlarmMultipleBitsCriticalSeverity: multiple alarm bits including a
@@ -71,7 +72,7 @@ func TestNormalizeAlarmMultipleBitsCriticalSeverity(t *testing.T) {
 	require.NoError(t, err)
 	rd := ResolvedDevice{DeviceID: uuid.Must(uuid.NewV7()), TenantID: uuid.Must(uuid.NewV7())}
 
-	a, ok := normalizeAlarm(rd, loc, nil, time.Now().UTC())
+	a, ok := normalizeAlarm(rd, loc, time.Now().UTC())
 	require.True(t, ok)
 	require.Equal(t, "emergency,overspeed", *a.AlarmType)
 	require.Equal(t, "critical", *a.Severity, "critical wins over warning")
@@ -82,7 +83,7 @@ func TestNormalizeAlarmNoAlarmNoRow(t *testing.T) {
 	loc, err := jt808.DecodeLocation(locationBody(t, 0, 0x000c0007, nil))
 	require.NoError(t, err)
 	rd := ResolvedDevice{DeviceID: uuid.Must(uuid.NewV7()), TenantID: uuid.Must(uuid.NewV7())}
-	_, ok := normalizeAlarm(rd, loc, nil, time.Now().UTC())
+	_, ok := normalizeAlarm(rd, loc, time.Now().UTC())
 	require.False(t, ok, "no mapped alarm bit set -> no alarm row")
 }
 

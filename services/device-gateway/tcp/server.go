@@ -34,22 +34,32 @@ type ServerConfig struct {
 	Logger *slog.Logger
 	Ingest *ingest.Service
 	Addr   string // e.g. ":6808"; ":0" picks an ephemeral port (tests)
+	// ReadDeadline overrides the per-connection idle read deadline. Zero uses the
+	// production default (readDeadline). Tests set a short deadline to prove
+	// half-open connections are reaped (GW-06, criterion 5).
+	ReadDeadline time.Duration
 }
 
 // Server is the JT/T 808 TCP listener.
 type Server struct {
-	logger   *slog.Logger
-	ingest   *ingest.Service
-	addr     string
-	listener net.Listener
+	logger       *slog.Logger
+	ingest       *ingest.Service
+	addr         string
+	readDeadline time.Duration
+	listener     net.Listener
 }
 
 // NewServer constructs a Server from its config.
 func NewServer(cfg *ServerConfig) *Server {
+	rd := cfg.ReadDeadline
+	if rd <= 0 {
+		rd = readDeadline
+	}
 	return &Server{
-		logger: cfg.Logger,
-		ingest: cfg.Ingest,
-		addr:   cfg.Addr,
+		logger:       cfg.Logger,
+		ingest:       cfg.Ingest,
+		addr:         cfg.Addr,
+		readDeadline: rd,
 	}
 }
 
@@ -134,7 +144,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 		// Per-connection read deadline reaps half-open connections (T-01-10).
-		if err := conn.SetReadDeadline(time.Now().Add(readDeadline)); err != nil {
+		if err := conn.SetReadDeadline(time.Now().Add(s.readDeadline)); err != nil {
 			connLog.Warn("set read deadline failed", "error", err)
 			return
 		}

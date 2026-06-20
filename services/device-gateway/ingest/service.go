@@ -134,7 +134,7 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		// Derive an alarm and/or status row from the 0x0200 alarm/status signs and
 		// additional-info TLVs (GW-03). AI/ADAS derivation is DEFERRED (no
 		// device_ai_event row) — see normalize.go's deferred seam.
-		if a, ok := normalizeAlarm(rd, loc, rawFrame, serverTime); ok {
+		if a, ok := normalizeAlarm(rd, loc, serverTime); ok {
 			alarms = append(alarms, a)
 		}
 		if st, ok := normalizeStatus(rd, loc, serverTime); ok {

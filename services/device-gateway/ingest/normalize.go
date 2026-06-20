@@ -84,11 +84,14 @@ const (
 // is set; a clean frame (alarm == 0, no mapped bits) yields (_, false) and no row.
 // alarm_type concatenates every set mapped bit; severity is the highest set bit's
 // severity (critical > warning). lat/lon/speed and event_time mirror the position.
+// The raw_message_id (filled by PersistMessage) links the alarm row back to the
+// raw packet; the alarm row's raw_payload (jsonb) is left NULL — the verbatim wire
+// bytes live in device_raw_message.raw_payload (bytea), not duplicated as jsonb.
 //
 // NOTE: AI/ADAS events are DEFERRED this phase. No device_ai_event row is derived
 // from any alarm bit or TLV here — the AI seam stays write-ready but emits nothing
 // (CONTEXT Deferred Ideas; the AI-event source is RESEARCH open question Q2).
-func normalizeAlarm(rd ResolvedDevice, loc *jt808.Location, rawFrame []byte, receivedAt time.Time) (sqlc.InsertDeviceAlarmEventParams, bool) {
+func normalizeAlarm(rd ResolvedDevice, loc *jt808.Location, receivedAt time.Time) (sqlc.InsertDeviceAlarmEventParams, bool) {
 	var types []string
 	severity := ""
 	for _, m := range alarmBitTypes {
@@ -110,15 +113,15 @@ func normalizeAlarm(rd ResolvedDevice, loc *jt808.Location, rawFrame []byte, rec
 	alarmCode := fmt.Sprintf("0x%08x", loc.Alarm)
 
 	params := sqlc.InsertDeviceAlarmEventParams{
-		DeviceID:   toPgUUID(rd.DeviceID),
-		AlarmType:  &alarmType,
-		AlarmCode:  &alarmCode,
-		Severity:   &severity,
-		Latitude:   &lat,
-		Longitude:  &lon,
-		Speed:      &speed,
-		EventTime:  pgtype.Timestamptz{Time: loc.GpsTime, Valid: true},
-		RawPayload: rawFrame,
+		DeviceID:  toPgUUID(rd.DeviceID),
+		AlarmType: &alarmType,
+		AlarmCode: &alarmCode,
+		Severity:  &severity,
+		Latitude:  &lat,
+		Longitude: &lon,
+		Speed:     &speed,
+		EventTime: pgtype.Timestamptz{Time: loc.GpsTime, Valid: true},
+		// raw_payload (jsonb) left NULL: the verbatim frame is the raw bytea row.
 		ReceivedAt: pgtype.Timestamptz{Time: receivedAt, Valid: true},
 	}
 	if rd.VehicleID != nil {
