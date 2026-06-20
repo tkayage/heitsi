@@ -114,8 +114,14 @@ func main() {
 	}()
 
 	// JT/T 808 TCP listener runs alongside the HTTP server, cancelled by the same
-	// shutdown context. ListenAndServe returns nil on a clean ctx-cancellation.
+	// shutdown context. ListenAndServe returns nil on a clean ctx-cancellation —
+	// but only AFTER it has closed every in-flight device connection and waited for
+	// their handler goroutines (and any in-flight ingest transaction) to finish
+	// (WR-06). tcpDone signals that drain has completed so we never run pool.Close
+	// (deferred above) while a device transaction is still live.
+	tcpDone := make(chan struct{})
 	go func() {
+		defer close(tcpDone)
 		serveErr <- tcpSrv.ListenAndServe(shutdownCtx)
 	}()
 
@@ -138,6 +144,16 @@ func main() {
 		if err := srv.Shutdown(drainCtx); err != nil {
 			logger.Error("graceful shutdown failed", "error", err)
 			os.Exit(1)
+		}
+		// Wait for the TCP listener to finish draining its in-flight device
+		// connections (closed + handler goroutines joined) before returning, so the
+		// deferred pool.Close does not abort a live ingest transaction (WR-06). Bound
+		// the wait by the same 15s drain budget as the HTTP side.
+		select {
+		case <-tcpDone:
+			logger.Info("tcp listener drained")
+		case <-drainCtx.Done():
+			logger.Warn("tcp drain deadline exceeded; proceeding to shutdown")
 		}
 		logger.Info("device-gateway stopped cleanly")
 	}

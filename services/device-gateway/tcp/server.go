@@ -14,11 +14,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
-	"github.com/google/uuid"
 )
 
 // readDeadline bounds how long a connection may be idle before the read is
@@ -47,6 +48,14 @@ type Server struct {
 	addr         string
 	readDeadline time.Duration
 	listener     net.Listener
+
+	// conns tracks every in-flight accepted connection so a graceful shutdown can
+	// (a) wait for in-flight handleConn goroutines to finish via wg, and (b) close
+	// their sockets so a goroutine blocked in ReadFrame unblocks immediately
+	// instead of lingering up to the read deadline (WR-06). connMu guards conns.
+	wg     sync.WaitGroup
+	connMu sync.Mutex
+	conns  map[net.Conn]struct{}
 }
 
 // NewServer constructs a Server from its config.
@@ -60,6 +69,7 @@ func NewServer(cfg *ServerConfig) *Server {
 		ingest:       cfg.Ingest,
 		addr:         cfg.Addr,
 		readDeadline: rd,
+		conns:        make(map[net.Conn]struct{}),
 	}
 }
 
@@ -98,31 +108,70 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 }
 
 // Serve runs the accept loop on an already-bound listener (see Listen). It spawns
-// a goroutine per connection and returns when ctx is cancelled (clean shutdown) or
-// the listener errors.
+// a tracked goroutine per connection and, on ctx cancellation, closes the listener
+// AND every in-flight connection, then WAITS for all handleConn goroutines to
+// finish before returning (WR-06). This lets the caller (main) drain the TCP side
+// — including any in-flight ingest transaction — before tearing down the pool, and
+// guarantees no goroutine/conn leak on shutdown.
 func (s *Server) Serve(ctx context.Context) error {
 	if s.listener == nil {
 		return errors.New("tcp: Serve called before Listen")
 	}
 	s.logger.Info("jt808 tcp listener started", "addr", s.listener.Addr().String())
 
-	// Close the listener on ctx cancellation so the blocking Accept unblocks.
+	// On ctx cancellation: close the listener so the blocking Accept unblocks, and
+	// close every accepted connection so a goroutine blocked in ReadFrame returns
+	// immediately rather than lingering until its read deadline fires.
 	go func() {
 		<-ctx.Done()
 		_ = s.listener.Close()
+		s.closeAllConns()
 	}()
 
 	for {
 		conn, err := s.listener.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
-				// Cancellation closed the listener: clean shutdown.
+				// Cancellation closed the listener: clean shutdown. Wait for every
+				// in-flight connection goroutine to finish before returning so the
+				// caller can safely tear down shared resources (e.g. the DB pool).
+				s.wg.Wait()
 				s.logger.Info("jt808 tcp listener stopped")
 				return nil
 			}
 			return err
 		}
-		go s.handleConn(ctx, conn)
+		s.trackConn(conn)
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.handleConn(ctx, conn)
+		}()
+	}
+}
+
+// trackConn registers an accepted connection so shutdown can close it.
+func (s *Server) trackConn(conn net.Conn) {
+	s.connMu.Lock()
+	s.conns[conn] = struct{}{}
+	s.connMu.Unlock()
+}
+
+// untrackConn removes a connection from the registry once its handler exits.
+func (s *Server) untrackConn(conn net.Conn) {
+	s.connMu.Lock()
+	delete(s.conns, conn)
+	s.connMu.Unlock()
+}
+
+// closeAllConns closes every currently-tracked connection so any goroutine blocked
+// in ReadFrame unblocks promptly on shutdown (WR-06). Handlers still run their own
+// deferred conn.Close (idempotent on an already-closed conn).
+func (s *Server) closeAllConns() {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	for c := range s.conns {
+		_ = c.Close()
 	}
 }
 
@@ -132,6 +181,7 @@ func (s *Server) Serve(ctx context.Context) error {
 // are structured-logged with the hex and the connection is closed — NOT persisted.
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	defer s.untrackConn(conn)
 
 	cid := uuid.NewString()
 	remoteAddr := conn.RemoteAddr().String()

@@ -104,6 +104,46 @@ func TestFrameReaderBoundedOverTCP(t *testing.T) {
 	_, _ = conn2.Read(buf) // server bounds + closes; EOF/deadline confirms liveness.
 }
 
+// TestServeDrainsInFlightConnOnShutdown proves WR-06: when the serve context is
+// cancelled, Serve closes in-flight device connections and does NOT return until
+// their handler goroutines have finished. We hold an idle connection open (the
+// handler is blocked in ReadFrame well within its long read deadline), cancel the
+// context, and assert (a) Serve returns promptly — proving the conn was force
+// closed rather than left to linger to the deadline — and (b) the client observes
+// its socket closed.
+func TestServeDrainsInFlightConnOnShutdown(t *testing.T) {
+	// Long read deadline so the only way the handler unblocks promptly is the
+	// shutdown force-closing the connection (not the deadline firing).
+	addr, stop := startServer(t, 60*time.Second)
+
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// Give the server a moment to accept + enter handleConn (blocked in ReadFrame).
+	time.Sleep(100 * time.Millisecond)
+
+	// stop() cancels the serve ctx and waits for Serve to return (see startServer).
+	// If Serve correctly closes in-flight conns and joins their goroutines, this
+	// returns quickly; if it leaked the goroutine, it would block ~60s on the
+	// handler's read deadline.
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+
+	select {
+	case <-done:
+		// Serve returned: the in-flight conn was drained (closed + goroutine joined).
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not drain the in-flight connection within 5s (WR-06 leak)")
+	}
+
+	// The client's connection was closed by the server-side shutdown.
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1)
+	_, readErr := conn.Read(buf)
+	require.Error(t, readErr, "shutdown must close the in-flight device connection")
+}
+
 // TestHalfOpenConnReapedByReadDeadline proves a connection that sends nothing is
 // closed near the read deadline (GW-06, criterion 5: half-open conns reaped). We
 // configure a short deadline and assert the server closes the idle connection
