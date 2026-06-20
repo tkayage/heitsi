@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
 )
 
@@ -20,22 +21,40 @@ var (
 	// as a defensive sentinel for the resolution contract.
 	ErrAmbiguousDevice = errors.New("ingest: device serial resolves to multiple tenants")
 	// ErrUnsupportedForWrite reports a successfully-decoded frame whose message type
-	// has no normalized write-path in this MVP slice (only 0x0200 location is wired;
-	// register/auth/heartbeat/batch are widened in Plan 01-04).
-	ErrUnsupportedForWrite = errors.New("ingest: message type has no write-path in this slice")
+	// has no normalized write-path (telemetry handled: 0x0200 location, 0x0704
+	// batch; handshake replied to without an event row).
+	ErrUnsupportedForWrite = errors.New("ingest: message type has no write-path")
+	// ErrFragmentBuffered reports a multi-packet (bit-13) fragment that was buffered
+	// in the reassembler but did not complete its group. It is NOT an error
+	// condition: the connection stays open and no ACK is sent until the group
+	// completes (GW-05). The TCP layer treats it like ErrUnsupportedForWrite
+	// (continue, keep the conn open).
+	ErrFragmentBuffered = errors.New("ingest: multi-packet fragment buffered, group incomplete")
 )
 
 // Service orchestrates the per-message ingest write-path: decode -> resolve tenant
 // (reject-if-unregistered) -> normalize -> persist (one tx) -> encode ACK. It
-// depends only on the Repository and the codec (for decode + reply encode, GW-08).
+// depends only on the Repository, the codec (for decode + reply encode, GW-08),
+// and a bounded multi-packet Reassembler (GW-05) that buffers bit-13 fragments
+// until the full message body is assembled.
 type Service struct {
 	repo  *Repository
 	codec *jt808.Codec
+	reasm *Reassembler
 }
 
-// NewService builds an ingest Service over a Repository and a codec.
+// NewService builds an ingest Service over a Repository and a codec, with a
+// default-bounded reassembler (real clock). Use NewServiceWithReassembler to
+// inject a custom bound/TTL/clock (tests).
 func NewService(repo *Repository, codec *jt808.Codec) *Service {
-	return &Service{repo: repo, codec: codec}
+	return NewServiceWithReassembler(repo, codec,
+		NewReassembler(DefaultReassemblyMaxEntries, DefaultReassemblyTTL, nil))
+}
+
+// NewServiceWithReassembler builds an ingest Service with an explicit
+// Reassembler (so the bound/TTL/clock are testable).
+func NewServiceWithReassembler(repo *Repository, codec *jt808.Codec, reasm *Reassembler) *Service {
+	return &Service{repo: repo, codec: codec, reasm: reasm}
 }
 
 // Handle ingests a single inbound frame's UNESCAPED inner bytes (as returned by
@@ -56,9 +75,14 @@ func NewService(repo *Repository, codec *jt808.Codec) *Service {
 func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, remoteAddr string) (reply []byte, err error) {
 	msg, err := s.codec.Decode(inner)
 	if err != nil {
-		// Decode/checksum failure: full bad-frame handling (persist-raw-with-
-		// parse-error) is widened in 01-04; this slice does not ACK and surfaces
-		// the error so the TCP layer logs + drops.
+		// Bad-checksum / undecodable frame. When the frame is at least
+		// header-parseable and resolves to a known device, persist it raw with a
+		// parse-error marker (GW-04 at the write-path: corrupt data is recorded but
+		// NEVER ACKed and never normalized). Truly unidentifiable frames are
+		// dropped by surfacing the error so the TCP layer logs + closes.
+		if errors.Is(err, jt808.ErrChecksum) {
+			return nil, s.persistParseError(ctx, inner, rawFrame, serverTime, err)
+		}
 		return nil, err
 	}
 
@@ -69,19 +93,68 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		return nil, err
 	}
 
-	// MVP slice: only 0x0200 location has a normalized write-path.
-	if msg.Header.MessageID != msgIDLocation {
+	// Handshake messages get a protocol reply but no normalized event row
+	// (durable auth/session state is Phase 2): register -> 0x8100 with an auth
+	// code, auth/heartbeat -> 0x8001 general response.
+	switch msg.Header.MessageID {
+	case msgIDRegister:
+		return s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
+	case msgIDAuth, msgIDHeartbeat:
+		return s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
+	}
+
+	// Multi-packet (bit-13) frames: buffer the body fragment until the whole group
+	// has arrived, then normalize+persist the assembled message (GW-05). An
+	// incomplete group returns no reply (continue, no ACK yet).
+	body := msg.Body
+	if msg.Header.Fragmented {
+		assembled, done := s.reasm.Add(msg.Header.Phone, msg.Header.Serial, msg.Header.FragTotal, msg.Header.FragIndex, msg.Body)
+		if !done {
+			return nil, ErrFragmentBuffered
+		}
+		body = assembled
+	}
+
+	// Telemetry messages with a normalized write-path: 0x0200 location and 0x0704
+	// batch. Build the raw row + N event rows, persist them in one tx, then ACK.
+	var (
+		raw       = rawParams(rd, msg, rawFrame, serverTime)
+		positions []sqlc.InsertDevicePositionEventParams
+		alarms    []sqlc.InsertDeviceAlarmEventParams
+		statuses  []sqlc.InsertDeviceStatusEventParams
+	)
+
+	switch msg.Header.MessageID {
+	case msgIDLocation:
+		loc, derr := jt808.DecodeLocation(body)
+		if derr != nil {
+			return nil, derr
+		}
+		positions = append(positions, normalizePosition(rd, loc, serverTime))
+		// Derive an alarm and/or status row from the 0x0200 alarm/status signs and
+		// additional-info TLVs (GW-03). AI/ADAS derivation is DEFERRED (no
+		// device_ai_event row) — see normalize.go's deferred seam.
+		if a, ok := normalizeAlarm(rd, loc, rawFrame, serverTime); ok {
+			alarms = append(alarms, a)
+		}
+		if st, ok := normalizeStatus(rd, loc, serverTime); ok {
+			statuses = append(statuses, st)
+		}
+	case msgIDBatch:
+		batch, derr := jt808.DecodeBatch(body)
+		if derr != nil {
+			return nil, derr
+		}
+		// One raw row -> N position rows (one per batch item), all in one tx.
+		for i := range batch.Items {
+			item := batch.Items[i]
+			positions = append(positions, normalizePosition(rd, &item, serverTime))
+		}
+	default:
 		return nil, ErrUnsupportedForWrite
 	}
 
-	loc, err := jt808.DecodeLocation(msg.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	raw := rawParams(rd, msg, rawFrame, serverTime)
-	pos := normalizePosition(rd, loc, serverTime)
-	if err := s.repo.PersistMessage(ctx, rd.TenantID, raw, pos); err != nil {
+	if err := s.repo.PersistMessage(ctx, rd.TenantID, raw, positions, alarms, statuses); err != nil {
 		return nil, err // not committed -> no ACK (GW-08)
 	}
 
@@ -93,9 +166,46 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	return reply, nil
 }
 
+// persistParseError records a bad-checksum frame raw with a parse-error marker
+// when its terminal phone resolves to a known device (GW-04). It returns the
+// supplied cause error so the caller does NOT ACK (a bad frame is never
+// acknowledged as valid). If the frame cannot be header-parsed at all, or the
+// device is unregistered, nothing is persisted and the cause is surfaced for the
+// log+drop path — a frame with no resolvable tenant cannot be stored
+// (device_raw_message.tenant_id is NOT NULL).
+func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte, serverTime time.Time, cause error) error {
+	// Parse the header WITHOUT the checksum guarantee so we can resolve the tenant.
+	// The trailing checksum byte is part of the payload here, but ParseMessage only
+	// reads the header fields, so a corrupt checksum does not block header parsing.
+	msg, perr := jt808.ParseMessage(inner)
+	if perr != nil {
+		return cause // unidentifiable: log + drop (return the original cause)
+	}
+	rd, rerr := s.repo.ResolveTenant(ctx, msg.Header.Phone)
+	if rerr != nil {
+		return cause // unregistered/unknown device: log + drop, never persist
+	}
+	raw := rawParams(rd, msg, rawFrame, serverTime)
+	pe := parseErrorMarker
+	raw.MessageType = &pe // mark the raw row as a parse error (no normalized event)
+	if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+		return err
+	}
+	return cause // persisted raw, but still do NOT ACK (GW-04)
+}
+
 const (
-	// msgIDLocation is the JT/T 808 0x0200 location-report message id.
-	msgIDLocation uint16 = 0x0200
-	// ackSuccess is the 0x8001 general-response result code for success.
+	// JT/T 808 inbound message ids handled by the gateway write-path.
+	msgIDHeartbeat uint16 = 0x0002
+	msgIDRegister  uint16 = 0x0100
+	msgIDAuth      uint16 = 0x0102
+	msgIDLocation  uint16 = 0x0200
+	msgIDBatch     uint16 = 0x0704
+
+	// ackSuccess is the 0x8001/0x8100 result code for success.
 	ackSuccess byte = 0
+
+	// parseErrorMarker is written to device_raw_message.message_type for a
+	// bad-checksum frame persisted raw with no normalized event (GW-04).
+	parseErrorMarker = "parse_error"
 )

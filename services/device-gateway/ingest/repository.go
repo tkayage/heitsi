@@ -68,28 +68,64 @@ func (r *Repository) ResolveTenant(ctx context.Context, serial string) (Resolved
 	return rd, nil
 }
 
-// PersistMessage writes the raw packet and its normalized position row in a single
+// PersistMessage writes the raw packet and its normalized event rows in a single
 // tenant-scoped transaction (GW-02/GW-03/GW-08). It runs InsertDeviceRawMessage
-// first, RETURNING the generated bigint id, threads that id into the position
-// row's raw_message_id, then runs InsertDevicePositionEvent — both inside one
-// WithTenant transaction, so they commit atomically or roll back together. A
-// rollback means the device is NOT ACKed (the caller ACKs only when this returns
-// nil). All writes are scoped to tenantID via SET LOCAL app.tenant_id; no
-// session-level GUC is ever used.
-func (r *Repository) PersistMessage(ctx context.Context, tenantID uuid.UUID, raw sqlc.InsertDeviceRawMessageParams, pos sqlc.InsertDevicePositionEventParams) error {
+// first, RETURNING the generated bigint id, threads that id into every normalized
+// row's raw_message_id, then runs each position/alarm/status insert — all inside
+// ONE WithTenant transaction, so they commit atomically or roll back together. A
+// 0x0704 batch produces ONE raw row and N position rows here (one tx). A rollback
+// means the device is NOT ACKed (the caller ACKs only when this returns nil). All
+// writes are scoped to tenantID via SET LOCAL app.tenant_id; no session-level GUC
+// is ever used.
+func (r *Repository) PersistMessage(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	raw sqlc.InsertDeviceRawMessageParams,
+	positions []sqlc.InsertDevicePositionEventParams,
+	alarms []sqlc.InsertDeviceAlarmEventParams,
+	statuses []sqlc.InsertDeviceStatusEventParams,
+) error {
 	raw.TenantID = toPgUUID(tenantID)
-	pos.TenantID = toPgUUID(tenantID)
 	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		qtx := r.q.WithTx(tx)
 		rawID, err := qtx.InsertDeviceRawMessage(ctx, raw)
 		if err != nil {
 			return err
 		}
-		pos.RawMessageID = &rawID
-		if _, err := qtx.InsertDevicePositionEvent(ctx, pos); err != nil {
-			return err // rollback: the raw insert is undone too; device is NOT ACKed
+		for i := range positions {
+			positions[i].TenantID = toPgUUID(tenantID)
+			positions[i].RawMessageID = &rawID
+			if _, err := qtx.InsertDevicePositionEvent(ctx, positions[i]); err != nil {
+				return err // rollback: the raw insert is undone too; device NOT ACKed
+			}
+		}
+		for i := range alarms {
+			alarms[i].TenantID = toPgUUID(tenantID)
+			alarms[i].RawMessageID = &rawID
+			if _, err := qtx.InsertDeviceAlarmEvent(ctx, alarms[i]); err != nil {
+				return err
+			}
+		}
+		for i := range statuses {
+			statuses[i].TenantID = toPgUUID(tenantID)
+			if _, err := qtx.InsertDeviceStatusEvent(ctx, statuses[i]); err != nil {
+				return err
+			}
 		}
 		return nil
+	})
+}
+
+// PersistRaw writes ONLY the raw packet (no normalized event) in one tenant-scoped
+// transaction. It backs the bad-checksum path (GW-04): a corrupt frame from a
+// resolvable device is recorded raw with a parse-error marker, but no event is
+// derived and the device is NOT ACKed.
+func (r *Repository) PersistRaw(ctx context.Context, tenantID uuid.UUID, raw sqlc.InsertDeviceRawMessageParams) error {
+	raw.TenantID = toPgUUID(tenantID)
+	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		_, err := qtx.InsertDeviceRawMessage(ctx, raw)
+		return err
 	})
 }
 

@@ -1,6 +1,8 @@
 package ingest
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
@@ -47,6 +49,120 @@ func normalizePosition(rd ResolvedDevice, loc *jt808.Location, receivedAt time.T
 		params.VehicleID = toPgUUID(*rd.VehicleID)
 	}
 	return params
+}
+
+// JT/T 808 0x0200 status-sign bit meanings (the bits the normalizer reads). Only
+// the bits the platform derives fields from are named; the rest are advisory.
+const (
+	statusBitACCOn      = 1 << 0 // bit 0: ACC / ignition on
+	statusBitPositioned = 1 << 1 // bit 1: positioned (valid GPS fix)
+)
+
+// JT/T 808 0x0200 alarm-sign bits the normalizer maps to an alarm_type. This is a
+// deliberately small, documented subset (GW-03); richer alarm decoding is additive.
+// AI/ADAS derivation is explicitly NOT done here (deferred seam — see below).
+var alarmBitTypes = []struct {
+	bit  uint32
+	name string
+	sev  string
+}{
+	{1 << 0, "emergency", "critical"},      // bit 0: emergency alarm (SOS)
+	{1 << 1, "overspeed", "warning"},       // bit 1: overspeed
+	{1 << 2, "fatigue_driving", "warning"}, // bit 2: fatigue driving
+	{1 << 5, "gnss_fault", "warning"},      // bit 5: GNSS antenna/module fault
+	{1 << 7, "power_low", "warning"},       // bit 7: terminal main power undervoltage
+}
+
+// Additional-information TLV ids the status normalizer reads (RESEARCH golden frame).
+const (
+	tlvRSSI       = 0x30 // 1-byte wireless signal strength (RSSI)
+	tlvSatellites = 0x31 // 1-byte GNSS satellite count
+)
+
+// normalizeAlarm derives a device_alarm_event row from a decoded 0x0200's alarm
+// sign (GW-03). It returns (params, true) only when at least one mapped alarm bit
+// is set; a clean frame (alarm == 0, no mapped bits) yields (_, false) and no row.
+// alarm_type concatenates every set mapped bit; severity is the highest set bit's
+// severity (critical > warning). lat/lon/speed and event_time mirror the position.
+//
+// NOTE: AI/ADAS events are DEFERRED this phase. No device_ai_event row is derived
+// from any alarm bit or TLV here — the AI seam stays write-ready but emits nothing
+// (CONTEXT Deferred Ideas; the AI-event source is RESEARCH open question Q2).
+func normalizeAlarm(rd ResolvedDevice, loc *jt808.Location, rawFrame []byte, receivedAt time.Time) (sqlc.InsertDeviceAlarmEventParams, bool) {
+	var types []string
+	severity := ""
+	for _, m := range alarmBitTypes {
+		if loc.Alarm&m.bit != 0 {
+			types = append(types, m.name)
+			if severity == "" || (m.sev == "critical" && severity != "critical") {
+				severity = m.sev
+			}
+		}
+	}
+	if len(types) == 0 {
+		return sqlc.InsertDeviceAlarmEventParams{}, false
+	}
+
+	lat := float64(loc.Latitude) / coordScale
+	lon := float64(loc.Longitude) / coordScale
+	speed := float64(loc.Speed) / speedScale
+	alarmType := strings.Join(types, ",")
+	alarmCode := fmt.Sprintf("0x%08x", loc.Alarm)
+
+	params := sqlc.InsertDeviceAlarmEventParams{
+		DeviceID:   toPgUUID(rd.DeviceID),
+		AlarmType:  &alarmType,
+		AlarmCode:  &alarmCode,
+		Severity:   &severity,
+		Latitude:   &lat,
+		Longitude:  &lon,
+		Speed:      &speed,
+		EventTime:  pgtype.Timestamptz{Time: loc.GpsTime, Valid: true},
+		RawPayload: rawFrame,
+		ReceivedAt: pgtype.Timestamptz{Time: receivedAt, Valid: true},
+	}
+	if rd.VehicleID != nil {
+		params.VehicleID = toPgUUID(*rd.VehicleID)
+	}
+	return params, true
+}
+
+// normalizeStatus derives a device_status_event row from a decoded 0x0200's status
+// sign and additional-info TLVs (GW-03). gps_status is "fixed"/"no_fix" from the
+// positioned bit; ignition_status is "on"/"off" from the ACC bit; the RSSI (0x30)
+// and satellite-count (0x31) TLVs, when present, are surfaced as network_status /
+// gps_status detail strings. It always returns a row (every position report
+// carries a derivable health snapshot) so callers can persist device health.
+func normalizeStatus(rd ResolvedDevice, loc *jt808.Location, receivedAt time.Time) (sqlc.InsertDeviceStatusEventParams, bool) {
+	gpsStatus := "no_fix"
+	if loc.Status&statusBitPositioned != 0 {
+		gpsStatus = "fixed"
+	}
+	ignition := "off"
+	if loc.Status&statusBitACCOn != 0 {
+		ignition = "on"
+	}
+
+	params := sqlc.InsertDeviceStatusEventParams{
+		DeviceID:       toPgUUID(rd.DeviceID),
+		GpsStatus:      &gpsStatus,
+		IgnitionStatus: &ignition,
+		ReceivedAt:     pgtype.Timestamptz{Time: receivedAt, Valid: true},
+	}
+	if rd.VehicleID != nil {
+		params.VehicleID = toPgUUID(*rd.VehicleID)
+	}
+	// Surface the RSSI TLV as a network_status detail when present.
+	if v, ok := loc.AdditionalInfo[tlvRSSI]; ok && len(v) >= 1 {
+		ns := fmt.Sprintf("rssi=%d", v[0])
+		params.NetworkStatus = &ns
+	}
+	// Append the satellite count to gps_status when present (e.g. "fixed/sats=18").
+	if v, ok := loc.AdditionalInfo[tlvSatellites]; ok && len(v) >= 1 {
+		gs := fmt.Sprintf("%s/sats=%d", gpsStatus, v[0])
+		params.GpsStatus = &gs
+	}
+	return params, true
 }
 
 // rawParams builds the InsertDeviceRawMessage params for a decoded frame. The full

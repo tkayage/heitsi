@@ -162,9 +162,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 					"hex", hex.EncodeToString(inner))
 				return // unregistered: drop + close, NOT persisted, NOT ACKed
 			case errors.Is(err, ingest.ErrUnsupportedForWrite):
-				// Decoded fine but no write-path in this slice (e.g. register/auth);
-				// keep the connection open for the next frame (widened in 01-04).
-				connLog.Debug("no write-path for message type in this slice")
+				// Decoded fine but no write-path for this message type; keep the
+				// connection open for the next frame.
+				connLog.Debug("no write-path for message type")
+				continue
+			case errors.Is(err, ingest.ErrFragmentBuffered):
+				// Multi-packet fragment buffered, group not yet complete (GW-05);
+				// keep the connection open and wait for the remaining fragments.
+				connLog.Debug("multi-packet fragment buffered, awaiting group completion")
 				continue
 			default:
 				connLog.Warn("ingest error, dropping frame",
