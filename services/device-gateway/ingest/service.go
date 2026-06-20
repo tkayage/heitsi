@@ -95,11 +95,23 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 
 	// Handshake messages get a protocol reply but no normalized event row
 	// (durable auth/session state is Phase 2): register -> 0x8100 with an auth
-	// code, auth/heartbeat -> 0x8001 general response.
+	// code, auth/heartbeat -> 0x8001 general response. The raw frame is STILL
+	// persisted before the ACK — the database-first / persist-raw-before-ACK
+	// invariant (GW-02/GW-08) applies to the whole handshake class, so a crash
+	// after the ACK never loses a frame the device believes was accepted. If the
+	// raw persist fails we return the error and do NOT ACK.
 	switch msg.Header.MessageID {
 	case msgIDRegister:
+		raw := rawParams(rd, msg, rawFrame, serverTime)
+		if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+			return nil, err // not persisted -> do not ACK
+		}
 		return s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
 	case msgIDAuth, msgIDHeartbeat:
+		raw := rawParams(rd, msg, rawFrame, serverTime)
+		if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+			return nil, err // not persisted -> do not ACK
+		}
 		return s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
 	}
 

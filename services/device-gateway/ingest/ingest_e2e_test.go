@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/testsupport"
 	"github.com/heitsi/heitsi/services/device-gateway/tcp"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
@@ -193,10 +193,11 @@ func TestIngestSequenceEndToEnd(t *testing.T) {
 	runSequence(t, srv.Addr().String(), codec.Location())
 
 	// --- Row-count assertions ------------------------------------------------
-	// Telemetry raw rows: location + batch + alarm + status + bad-checksum = 5.
-	// (Handshake register/auth/heartbeat produce a reply but no normalized event;
-	//  they DO persist a raw row each in this slice? No — handshake is reply-only,
-	//  no raw row. Telemetry + parse-error persist raw rows.)
+	// Raw rows now include the handshake class: register/auth/heartbeat each
+	// persist ONE raw frame BEFORE replying (WR-01, persist-raw-before-ACK), in
+	// addition to the telemetry (location + batch + alarm + status) and the
+	// bad-checksum parse_error raw rows. Handshake raw rows carry no normalized
+	// event, so the position/alarm/status counts below are unchanged.
 	var posCount int
 	require.NoError(t, pool.QueryRow(ctx,
 		"SELECT count(*) FROM gateway.device_position_event WHERE tenant_id=$1 AND device_id=$2",
@@ -244,6 +245,17 @@ func TestIngestSequenceEndToEnd(t *testing.T) {
 		"SELECT count(*) FROM gateway.device_raw_message WHERE tenant_id=$1 AND device_id=$2 AND message_type=$3",
 		tenantID, deviceID, "parse_error").Scan(&parseErrCount))
 	require.Equal(t, 1, parseErrCount, "the bad-checksum frame persists ONE raw parse_error row")
+
+	// --- Handshake raw persistence (WR-01) ----------------------------------
+	// Register/auth/heartbeat each persist exactly ONE raw frame (no normalized
+	// event), satisfying persist-raw-before-ACK for the handshake class.
+	for _, mt := range []string{"0x0100", "0x0102", "0x0002"} {
+		var hsCount int
+		require.NoError(t, pool.QueryRow(ctx,
+			"SELECT count(*) FROM gateway.device_raw_message WHERE tenant_id=$1 AND device_id=$2 AND message_type=$3",
+			tenantID, deviceID, mt).Scan(&hsCount))
+		require.Equal(t, 1, hsCount, "handshake %s persists one raw row before ACK (WR-01)", mt)
+	}
 }
 
 // runSequence drives the full device sequence over one TCP connection, reusing the
