@@ -104,6 +104,117 @@ func TestIngestEndToEnd(t *testing.T) {
 	require.Equal(t, time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC), gpsTime.UTC())
 }
 
+// TestIngestFragmentedMessageRawPersistence proves WR-02: a multi-packet (bit-13)
+// 0x0200 location split into N fragments persists ONE raw row per fragment (each
+// holding that fragment's own wire bytes), and the assembled message's normalized
+// position row links back to the completing fragment's raw row — so the raw anchor
+// for a reassembled message is the complete fragment set, not just the final frame.
+func TestIngestFragmentedMessageRawPersistence(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping container-backed fragmented-message e2e in -short mode")
+	}
+	ctx := context.Background()
+
+	adminDSN, _ := testsupport.StartPostgres(t)
+	testsupport.Migrate(t, ctx, adminDSN)
+
+	pool, err := pgxpool.New(ctx, adminDSN)
+	require.NoError(t, err)
+	defer pool.Close()
+
+	tenantID := uuid.Must(uuid.NewV7())
+	deviceID := uuid.Must(uuid.NewV7())
+	seedTenant(t, ctx, pool, tenantID)
+	_, err = pool.Exec(ctx,
+		"INSERT INTO gateway.devices (id, tenant_id, serial) VALUES ($1, $2, $3)",
+		deviceID, tenantID, devicePhone)
+	require.NoError(t, err)
+
+	codec, err := jt808.NewCodec()
+	require.NoError(t, err)
+	svc := ingest.NewService(ingest.NewRepository(pool), codec)
+	srv := tcp.NewServer(&tcp.ServerConfig{
+		Logger: sharedlogger.New("error"),
+		Ingest: svc,
+		Addr:   "127.0.0.1:0",
+	})
+	require.NoError(t, srv.Listen())
+
+	serveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(serveCtx) }()
+
+	// Build a full 0x0200 location body, then split it across 2 fragments of a
+	// bit-13 group and send both over one connection.
+	loc := &jt808.Location{
+		Alarm: 0, Status: 0x000c0007,
+		Latitude: 6753713, Longitude: 39068296, Altitude: 100, Speed: 0, Direction: 184,
+		GpsTime: time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC),
+	}
+	fullBody, err := jt808.EncodeLocationBody(loc, codec.Location())
+	require.NoError(t, err)
+	const total = 2
+	mid := len(fullBody) / 2
+	frags := [][]byte{fullBody[:mid], fullBody[mid:]}
+
+	conn, err := net.DialTimeout("tcp", srv.Addr().String(), 5*time.Second)
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+	fr := jt808.NewFrameReader(conn)
+
+	const group = 0x0700
+	var gotAck bool
+	for i := 0; i < total; i++ {
+		wire, ferr := jt808.EncodeFragmentFrame(0x0200, devicePhone, group, total, uint16(i+1), frags[i])
+		require.NoError(t, ferr)
+		_, werr := conn.Write(wire)
+		require.NoError(t, werr)
+		if i == total-1 {
+			// The completing fragment yields the 0x8001 ACK; earlier fragments do not.
+			conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			inner, rerr := fr.ReadFrame()
+			require.NoError(t, rerr)
+			msg, derr := codec.Decode(inner)
+			require.NoError(t, derr)
+			require.Equal(t, uint16(0x8001), msg.Header.MessageID, "completing fragment is ACKed")
+			gotAck = true
+		}
+	}
+	require.True(t, gotAck)
+
+	// N raw rows — one per fragment — each capturing its own fragment's wire bytes.
+	var rawCount int
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.device_raw_message WHERE tenant_id=$1 AND device_id=$2 AND message_type=$3",
+		tenantID, deviceID, "0x0200").Scan(&rawCount))
+	require.Equal(t, total, rawCount, "one raw row per fragment (complete raw anchor)")
+
+	// Exactly one normalized position row for the assembled message.
+	var posCount int
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.device_position_event WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&posCount))
+	require.Equal(t, 1, posCount, "the assembled message yields one position row")
+
+	// The position row links to an existing raw row (the completing fragment's).
+	var linked int
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT count(*) FROM gateway.device_position_event p
+		JOIN gateway.device_raw_message r ON r.id = p.raw_message_id
+		WHERE p.tenant_id=$1 AND p.device_id=$2`,
+		tenantID, deviceID).Scan(&linked))
+	require.Equal(t, 1, linked, "position row anchors to a persisted fragment raw row")
+
+	// The assembled gps_time round-trips (the concatenated body decoded correctly).
+	var gpsTime time.Time
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT gps_time FROM gateway.device_position_event WHERE tenant_id=$1 AND device_id=$2",
+		tenantID, deviceID).Scan(&gpsTime))
+	require.Equal(t, time.Date(2026, 5, 7, 12, 55, 13, 0, time.UTC), gpsTime.UTC())
+}
+
 // sendGoldenLocation dials the gateway, sends the captured-MC105 0x0200 location
 // frame (reusing the jt808 encode path — no hand-rolled bytes), and returns the
 // gateway's reply (the 0x8001 ACK inner bytes).

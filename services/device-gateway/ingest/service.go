@@ -103,23 +103,35 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 	switch msg.Header.MessageID {
 	case msgIDRegister:
 		raw := rawParams(rd, msg, rawFrame, serverTime)
-		if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
 			return nil, err // not persisted -> do not ACK
 		}
 		return s.codec.EncodeRegisterResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, ackSuccess, msg.Header.Phone)
 	case msgIDAuth, msgIDHeartbeat:
 		raw := rawParams(rd, msg, rawFrame, serverTime)
-		if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+		if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
 			return nil, err // not persisted -> do not ACK
 		}
 		return s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
 	}
 
-	// Multi-packet (bit-13) frames: buffer the body fragment until the whole group
-	// has arrived, then normalize+persist the assembled message (GW-05). An
-	// incomplete group returns no reply (continue, no ACK yet).
+	// Multi-packet (bit-13) frames: persist THIS fragment's own wire bytes raw
+	// FIRST (WR-02 — every inbound raw packet is persisted before processing, so
+	// the raw anchor for a reassembled message is the complete set of fragment
+	// frames, not just the final one), THEN buffer it. An incomplete group returns
+	// no reply (continue, no ACK yet). When the group completes, the assembled body
+	// is normalized and its events are anchored to THIS (final) fragment's raw row
+	// via PersistEvents — no synthetic extra raw row is created.
 	body := msg.Body
-	if msg.Header.Fragmented {
+	fragmented := msg.Header.Fragmented
+	var fragRawID int64
+	if fragmented {
+		raw := rawParams(rd, msg, rawFrame, serverTime)
+		id, perr := s.repo.PersistRaw(ctx, rd.TenantID, raw)
+		if perr != nil {
+			return nil, perr // fragment not persisted -> do not buffer, do not ACK
+		}
+		fragRawID = id
 		assembled, done := s.reasm.Add(msg.Header.Phone, msg.Header.Serial, msg.Header.FragTotal, msg.Header.FragIndex, msg.Body)
 		if !done {
 			return nil, ErrFragmentBuffered
@@ -129,6 +141,9 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 
 	// Telemetry messages with a normalized write-path: 0x0200 location and 0x0704
 	// batch. Build the raw row + N event rows, persist them in one tx, then ACK.
+	// For a non-fragmented frame, PersistMessage writes the raw row + events
+	// atomically; for a completed fragment group the raw rows already exist (one
+	// per fragment) and PersistEvents links the events to the final fragment's raw.
 	var (
 		raw       = rawParams(rd, msg, rawFrame, serverTime)
 		positions []sqlc.InsertDevicePositionEventParams
@@ -166,7 +181,13 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		return nil, ErrUnsupportedForWrite
 	}
 
-	if err := s.repo.PersistMessage(ctx, rd.TenantID, raw, positions, alarms, statuses); err != nil {
+	if fragmented {
+		// Fragment raw rows are already persisted (one per fragment); link the
+		// assembled message's events to the completing fragment's raw row.
+		if err := s.repo.PersistEvents(ctx, rd.TenantID, fragRawID, positions, alarms, statuses); err != nil {
+			return nil, err // not committed -> no ACK (GW-08)
+		}
+	} else if err := s.repo.PersistMessage(ctx, rd.TenantID, raw, positions, alarms, statuses); err != nil {
 		return nil, err // not committed -> no ACK (GW-08)
 	}
 
@@ -200,7 +221,7 @@ func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte,
 	raw := rawParams(rd, msg, rawFrame, serverTime)
 	pe := parseErrorMarker
 	raw.MessageType = &pe // mark the raw row as a parse error (no normalized event)
-	if err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+	if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
 		return err
 	}
 	return cause // persisted raw, but still do NOT ACK (GW-04)

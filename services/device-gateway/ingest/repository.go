@@ -11,9 +11,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	sharedconfig "github.com/heitsi/heitsi/packages/shared-config"
 	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -117,15 +117,69 @@ func (r *Repository) PersistMessage(
 }
 
 // PersistRaw writes ONLY the raw packet (no normalized event) in one tenant-scoped
-// transaction. It backs the bad-checksum path (GW-04): a corrupt frame from a
-// resolvable device is recorded raw with a parse-error marker, but no event is
-// derived and the device is NOT ACKed.
-func (r *Repository) PersistRaw(ctx context.Context, tenantID uuid.UUID, raw sqlc.InsertDeviceRawMessageParams) error {
+// transaction and returns the generated raw_message id. It backs:
+//   - the bad-checksum path (GW-04): a corrupt frame from a resolvable device is
+//     recorded raw with a parse-error marker, no event derived, NOT ACKed;
+//   - the handshake path (WR-01): register/auth/heartbeat raw frames recorded
+//     before the ACK;
+//   - the multi-packet path (WR-02): EVERY inbound fragment's own wire bytes are
+//     persisted raw before it is buffered, so the raw anchor for a reassembled
+//     message is complete (one raw row per fragment) rather than just the final
+//     fragment. The returned id lets the completing fragment anchor the assembled
+//     message's normalized events via PersistEvents.
+func (r *Repository) PersistRaw(ctx context.Context, tenantID uuid.UUID, raw sqlc.InsertDeviceRawMessageParams) (int64, error) {
 	raw.TenantID = toPgUUID(tenantID)
+	var rawID int64
+	err := sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		id, err := qtx.InsertDeviceRawMessage(ctx, raw)
+		if err != nil {
+			return err
+		}
+		rawID = id
+		return nil
+	})
+	return rawID, err
+}
+
+// PersistEvents writes the normalized event rows for an ALREADY-persisted raw
+// message in one tenant-scoped transaction, linking every row to the supplied
+// rawID. It backs the multi-packet completion path (WR-02): each fragment's raw
+// bytes were persisted as they arrived (one raw row per fragment), and the
+// completing fragment's raw row is the anchor the assembled message's events link
+// back to — so no synthetic extra raw row is created and the events still reference
+// a real raw packet. A rollback means the device is NOT ACKed.
+func (r *Repository) PersistEvents(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	rawID int64,
+	positions []sqlc.InsertDevicePositionEventParams,
+	alarms []sqlc.InsertDeviceAlarmEventParams,
+	statuses []sqlc.InsertDeviceStatusEventParams,
+) error {
 	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		qtx := r.q.WithTx(tx)
-		_, err := qtx.InsertDeviceRawMessage(ctx, raw)
-		return err
+		for i := range positions {
+			positions[i].TenantID = toPgUUID(tenantID)
+			positions[i].RawMessageID = &rawID
+			if _, err := qtx.InsertDevicePositionEvent(ctx, positions[i]); err != nil {
+				return err
+			}
+		}
+		for i := range alarms {
+			alarms[i].TenantID = toPgUUID(tenantID)
+			alarms[i].RawMessageID = &rawID
+			if _, err := qtx.InsertDeviceAlarmEvent(ctx, alarms[i]); err != nil {
+				return err
+			}
+		}
+		for i := range statuses {
+			statuses[i].TenantID = toPgUUID(tenantID)
+			if _, err := qtx.InsertDeviceStatusEvent(ctx, statuses[i]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
