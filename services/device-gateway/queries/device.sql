@@ -20,3 +20,18 @@ WHERE tenant_id = $1 AND id = $2;
 INSERT INTO gateway.devices (id, tenant_id, vehicle_id, serial)
 VALUES ($1, $2, $3, $4)
 RETURNING id, tenant_id, vehicle_id, serial, created_at;
+
+-- name: GetDeviceBySerialAny :one
+-- THE single sanctioned NON-tenant-scoped read (the audited V4 isolation
+-- exception). Unlike every other query in this file, it deliberately OMITS the
+-- tenant_id predicate: at ingest bootstrap the gateway does NOT yet know the
+-- tenant, so tenant_id is the OUTPUT of this lookup, not an input. Resolves a
+-- JT/T 808 device serial to its owning (device_id, tenant_id) so the caller can
+-- then enter WithTenant. Migration 00007's global UNIQUE (serial) guarantees at
+-- most one row: 0 rows -> reject + close the connection (device not registered);
+-- >1 rows is physically impossible. serial is a bound parameter ($1), never
+-- interpolated, so it remains injection-safe (T-01-06). NEVER add a tenant_id
+-- predicate here — that would defeat the purpose of the bootstrap resolution.
+SELECT id, tenant_id, vehicle_id, serial, created_at
+FROM gateway.devices
+WHERE serial = $1;
