@@ -49,7 +49,7 @@ heitsi is a multi-tenant vehicle telemetry SaaS platform for fleet operators. It
 
 | Technology | Version | Purpose | Why Recommended |
 |------------|---------|---------|-----------------|
-| **Go** | 1.24+ (toolchain ≥1.24; pgx v5 supports Go 1.25+) | Implementation language for gateway + all services | Spec mandate; great concurrency for a TCP gateway fanning thousands of device sockets; static binaries |
+| **Go** | 1.26+ (latest stable go1.26.x; toolchain ≥1.26; pgx v5 supports Go 1.25+) | Implementation language for gateway + all services | Spec mandate + user directive to use latest Go; great concurrency for a TCP gateway fanning thousands of device sockets; static binaries |
 | **Chi** | v5.3.0 | HTTP routing for BFF/admin/health/readiness endpoints | Thin layer over `net/http` — handlers are stdlib `http.HandlerFunc`, middleware is `func(http.Handler) http.Handler`. Zero lock-in, trivial to test, composable. BFFs here serve read models, so Gin's binding/validation engine adds weight with no benefit |
 | **PostgreSQL** | 16.x (or 17.x) | Gateway DB (raw + normalized tables), read models, all service state | CDC requires logical replication (`wal_level=logical`) which Postgres + Debezium support first-class; JSONB for `raw_payload`/`parsed_payload`; mature partitioning for high-volume position tables |
 | **pgx** | v5 (github.com/jackc/pgx/v5) | Postgres driver + connection pool (`pgxpool`) | De-facto Go Postgres driver. Native wire protocol (faster than `database/sql`), `COPY` for batch inserts (batch location 0x0704), JSONB codecs, prepared-statement cache. sqlc emits pgx code directly |
