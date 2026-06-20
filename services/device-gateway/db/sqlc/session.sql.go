@@ -67,7 +67,14 @@ type OpenSessionParams struct {
 // Postgres (crit 1): a frame writes 'online' + a fresh last_seen_at; the plan-02
 // sweep flips stale rows 'offline'. There is no in-memory map of liveness.
 //
-// NOTE: the SweepStale* queries are added in plan 02, not here.
+// EXCEPTION: the SweepStale* queries below are the ONE sanctioned tenant-UNSCOPED
+// write in this file (mirroring GetDeviceBySerialAny / ResolveTenant, the one
+// sanctioned unscoped read). They deliberately span all tenants because the
+// heartbeat-timeout sweep is a system-internal maintenance write on the gateway
+// schema (tenant_id-scoping only, no RLS). They are idempotent set-updates safe to
+// run concurrently from every replica with NO leader election / advisory lock /
+// SKIP LOCKED. The cutoff ($1) is computed in Go (now()-timeout) and bound as a
+// parameter so the same SQL is deterministic under the test clock (Pitfall 5).
 // Insert a new open session row for a device. id is the UUIDv7 minted in the
 // service layer; last_seen_at is stamped to the connect time so the very first
 // frame's Touch is not required to mark the device online. gateway_instance_id
@@ -101,6 +108,44 @@ type SupersedeOpenSessionsParams struct {
 func (q *Queries) SupersedeOpenSessions(ctx context.Context, arg SupersedeOpenSessionsParams) error {
 	_, err := q.db.Exec(ctx, supersedeOpenSessions, arg.TenantID, arg.DeviceID)
 	return err
+}
+
+const sweepStaleLatestState = `-- name: SweepStaleLatestState :execrows
+UPDATE gateway.device_latest_state
+SET online_status = 'offline', updated_at = now()
+WHERE online_status = 'online' AND last_seen_at < $1
+`
+
+// TENANT-UNSCOPED (sanctioned): flip every device whose latest-state snapshot is
+// still online but whose last_seen_at is older than the cutoff ($1) to offline.
+// The online_status = 'online' predicate makes a re-run touch zero rows once a
+// device has been flipped (idempotent).
+func (q *Queries) SweepStaleLatestState(ctx context.Context, lastSeenAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, sweepStaleLatestState, lastSeenAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepStaleSessions = `-- name: SweepStaleSessions :execrows
+UPDATE gateway.device_connection_session
+SET status = 'offline', disconnected_at = COALESCE(disconnected_at, now())
+WHERE disconnected_at IS NULL AND last_seen_at < $1
+`
+
+// TENANT-UNSCOPED (sanctioned): flip every still-open session whose last_seen_at
+// is older than the caller-supplied cutoff ($1 = now()-timeout, computed in Go) to
+// offline and stamp disconnected_at. COALESCE keeps an already-set disconnected_at
+// so a re-run is a no-op on already-swept rows (idempotent). Backed by the
+// non-tenant-leading partial index on (last_seen_at) WHERE disconnected_at IS NULL
+// (migration 00008), so it is one bounded UPDATE with no per-row locking.
+func (q *Queries) SweepStaleSessions(ctx context.Context, lastSeenAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, sweepStaleSessions, lastSeenAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchLastSeen = `-- name: TouchLastSeen :exec

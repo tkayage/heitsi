@@ -13,6 +13,7 @@ package session
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/google/uuid"
 	sharedconfig "github.com/heitsi/heitsi/packages/shared-config"
@@ -103,6 +104,34 @@ func (r *Repository) Close(ctx context.Context, tenantID, sessionID uuid.UUID) e
 			TenantID: toPgUUID(tenantID),
 		})
 	})
+}
+
+// SweepStale flips every still-open session and every still-online latest-state
+// snapshot whose last_seen_at predates the cutoff to 'offline'. It is the ONE
+// sanctioned tenant-UNSCOPED maintenance write in this package: exactly like
+// ingest.ResolveTenant is the one tenant-unscoped read, SweepStale calls the sqlc
+// querier DIRECTLY on the pooled connection (r.q.*), NOT wrapped in WithTenant,
+// because the heartbeat-timeout sweep deliberately spans all tenants. This is
+// safe because the gateway schema is tenant_id-scoping only (no RLS) and the
+// sweep reads/writes no tenant-private payload — only liveness columns.
+//
+// The cutoff is computed by the caller in Go (now()-timeout) and passed as a
+// bound parameter so the same SQL is deterministic under the test clock
+// (Pitfall 5). The two UPDATEs are idempotent set-updates safe to run
+// concurrently from every replica with NO leader election, advisory lock, or
+// SKIP LOCKED. The returned count is the total rows affected across both tables
+// (used only for the swept log line; the first sweep returns >= 1, a re-run 0).
+func (r *Repository) SweepStale(ctx context.Context, cutoff time.Time) (int64, error) {
+	at := pgtype.Timestamptz{Time: cutoff.UTC(), Valid: true}
+	sessions, err := r.q.SweepStaleSessions(ctx, at)
+	if err != nil {
+		return 0, err
+	}
+	states, err := r.q.SweepStaleLatestState(ctx, at)
+	if err != nil {
+		return sessions, err
+	}
+	return sessions + states, nil
 }
 
 // toPgUUID converts a google/uuid.UUID to a valid pgtype.UUID (copied from
