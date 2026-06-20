@@ -96,6 +96,107 @@ func EncodeLocationFrame(phone string, serial uint16, l *Location, loc *time.Loc
 	return frameReply(0x0200, phone, serial, body)
 }
 
+// EncodeRegisterFrame builds a device->platform 0x0100 register frame (2013
+// layout) for the simulator. The body mirrors DecodeRegister's fixed layout:
+// province(2) city(2) manufacturer[5] model[20] terminalID[7] plateColor(1)
+// plate(str). Fixed-width string fields are right-padded with NUL.
+func EncodeRegisterFrame(phone string, serial uint16, r *Register) ([]byte, error) {
+	const fixed = 2 + 2 + 5 + 20 + 7 + 1
+	body := make([]byte, fixed, fixed+len(r.Plate))
+	binary.BigEndian.PutUint16(body[0:2], r.Province)
+	binary.BigEndian.PutUint16(body[2:4], r.City)
+	copyPadded(body[4:9], r.Manufacturer)
+	copyPadded(body[9:29], r.Model)
+	copyPadded(body[29:36], r.TerminalID)
+	body[36] = r.PlateColor
+	body = append(body, []byte(r.Plate)...)
+	return frameReply(0x0100, phone, serial, body)
+}
+
+// EncodeAuthFrame builds a device->platform 0x0102 auth frame whose body is the
+// ASCII auth code (the inverse of DecodeAuth).
+func EncodeAuthFrame(phone string, serial uint16, authCode string) ([]byte, error) {
+	return frameReply(0x0102, phone, serial, []byte(authCode))
+}
+
+// EncodeHeartbeatFrame builds a device->platform 0x0002 heartbeat frame with an
+// empty body (the inverse of DecodeHeartbeat).
+func EncodeHeartbeatFrame(phone string, serial uint16) ([]byte, error) {
+	return frameReply(0x0002, phone, serial, nil)
+}
+
+// EncodeBatchBody serializes a Batch into a 0x0704 batch body: count(2) + type(1)
+// + count*[length(2) + 0x0200-style item]. Items reuse EncodeLocationBody, so the
+// body round-trips through DecodeBatch by count + per-item length (NOT the header
+// body length — Pitfall 5).
+func EncodeBatchBody(b *Batch, loc *time.Location) ([]byte, error) {
+	out := make([]byte, 3)
+	binary.BigEndian.PutUint16(out[0:2], uint16(b.Count))
+	out[2] = b.Type
+	for i := range b.Items {
+		item, err := EncodeLocationBody(&b.Items[i], loc)
+		if err != nil {
+			return nil, err
+		}
+		lp := make([]byte, 2)
+		binary.BigEndian.PutUint16(lp, uint16(len(item)))
+		out = append(out, lp...)
+		out = append(out, item...)
+	}
+	return out, nil
+}
+
+// EncodeBatchFrame builds a device->platform 0x0704 batch-location frame.
+func EncodeBatchFrame(phone string, serial uint16, b *Batch, loc *time.Location) ([]byte, error) {
+	body, err := EncodeBatchBody(b, loc)
+	if err != nil {
+		return nil, err
+	}
+	return frameReply(0x0704, phone, serial, body)
+}
+
+// EncodeFragmentFrame builds a multi-packet (bit-13) frame for one fragment of a
+// larger message: it sets the subpacket attribute flag and inserts the
+// total(WORD)+index(WORD) fragment header after the serial, the inverse of
+// ParseMessage's fragmented branch. fragBody is this fragment's slice of the full
+// message body. group ties a device's fragments together (the message serial). It
+// lets the simulator/tests synthesize the bit-13 path the real MC105 capture lacks
+// (RESEARCH A4 / GW-05).
+func EncodeFragmentFrame(msgID uint16, phone string, group, total, index uint16, fragBody []byte) ([]byte, error) {
+	bcd, err := encodeBCDPhone(phone)
+	if err != nil {
+		return nil, err
+	}
+	// Attribute: body length (bits 0-9) | subpacket flag (bit 13).
+	attr := uint16(len(fragBody))&0x03ff | (1 << 13)
+	hdr := make([]byte, 4+len(bcd)+2+4) // msgID(2) attr(2) phone serial(2) frag(4)
+	binary.BigEndian.PutUint16(hdr[0:2], msgID)
+	binary.BigEndian.PutUint16(hdr[2:4], attr)
+	copy(hdr[4:4+len(bcd)], bcd)
+	off := 4 + len(bcd)
+	binary.BigEndian.PutUint16(hdr[off:off+2], group)
+	binary.BigEndian.PutUint16(hdr[off+2:off+4], total)
+	binary.BigEndian.PutUint16(hdr[off+4:off+6], index)
+
+	payload := make([]byte, 0, len(hdr)+len(fragBody)+1)
+	payload = append(payload, hdr...)
+	payload = append(payload, fragBody...)
+	payload = append(payload, computeChecksum(payload))
+
+	escaped := escape(payload)
+	wire := make([]byte, 0, len(escaped)+2)
+	wire = append(wire, flag)
+	wire = append(wire, escaped...)
+	wire = append(wire, flag)
+	return wire, nil
+}
+
+// copyPadded copies s into dst, truncating if too long and leaving the remainder
+// as the dst's existing (zero) bytes — fixed-width protocol string fields.
+func copyPadded(dst []byte, s string) {
+	copy(dst, s)
+}
+
 // EncodeGeneralResponse builds a 0x8001 general response frame. Body layout:
 // ackSerial(WORD) + ackMsgID(WORD) + result(BYTE). result: 0=success,
 // 1=failure, 2=message error, 3=unsupported, 4=alarm-ack-confirm.
