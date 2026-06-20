@@ -18,8 +18,10 @@ COPY packages/shared-events/go.mod ./packages/shared-events/
 COPY packages/shared-logger/go.mod ./packages/shared-logger/
 COPY services/device-gateway/go.mod services/device-gateway/go.sum ./services/device-gateway/
 
-# Pre-download module dependencies (workspace-aware).
-RUN go mod download all || true
+# Pre-download module dependencies (workspace-aware). No `|| true` — a genuine
+# dependency-resolution failure (bad go.mod, unreachable proxy, checksum mismatch)
+# MUST fail the build here, not surface confusingly later in `go build` (WR-06).
+RUN go mod download all
 
 # Copy the full source tree (workspace modules) and build a static binary.
 COPY packages ./packages
