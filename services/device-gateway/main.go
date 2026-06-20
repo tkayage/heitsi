@@ -16,6 +16,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
@@ -67,12 +70,47 @@ func main() {
 		Pool:   pool,
 	})
 
-	// 5. Serve.
+	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02). A bare
+	//    http.ListenAndServe sets no timeouts, leaving a slow-loris / resource
+	//    exhaustion vector. ReadHeaderTimeout in particular bounds how long a
+	//    client may dribble request headers.
 	addr := ":" + cfg.Port
-	logger.Info("device-gateway listening", "addr", addr, "log_level", cfg.LogLevel)
-	if err := http.ListenAndServe(addr, router); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Error("server exited", "error", err)
-		os.Exit(1)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	// Graceful shutdown: cancel on SIGINT/SIGTERM, drain in-flight requests via
+	// srv.Shutdown so a deploy/restart does not drop connections mid-request.
+	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("device-gateway listening", "addr", addr, "log_level", cfg.LogLevel)
+		serveErr <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server exited", "error", err)
+			os.Exit(1)
+		}
+	case <-shutdownCtx.Done():
+		logger.Info("shutdown signal received, draining")
+		stop() // restore default signal handling so a second signal force-quits
+		drainCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(drainCtx); err != nil {
+			logger.Error("graceful shutdown failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("device-gateway stopped cleanly")
 	}
 }
 
