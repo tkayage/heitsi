@@ -19,7 +19,7 @@ created: 2026-06-20
 |----------|-------|
 | **Framework** | go test (stdlib) + testcontainers-go (Postgres) + testify |
 | **Config file** | none — per-module `go test`; testcontainers spins ephemeral Postgres |
-| **Quick run command** | `go test ./services/gateway/...` |
+| **Quick run command** | `go test ./services/device-gateway/...` |
 | **Full suite command** | `go test github.com/heitsi/heitsi/...` |
 | **Estimated runtime** | ~60–120 seconds (testcontainers Postgres startup dominates) |
 
@@ -27,7 +27,7 @@ created: 2026-06-20
 
 ## Sampling Rate
 
-- **After every task commit:** Run `go test ./services/gateway/internal/session/...`
+- **After every task commit:** Run `go test ./services/device-gateway/session/...`
 - **After every plan wave:** Run `go test github.com/heitsi/heitsi/...`
 - **Before `/gsd-verify-work`:** Full suite must be green
 - **Max feedback latency:** 120 seconds
@@ -38,7 +38,7 @@ created: 2026-06-20
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 02-01-01 | 01 | 1 | GW-07 | — | session writes are tenant-scoped via WithTenant | integration | `go test ./services/gateway/internal/session/...` | ❌ W0 | ⬜ pending |
+| 02-01-01 | 01 | 1 | GW-07 | — | session writes are tenant-scoped via WithTenant | integration | `go test ./services/device-gateway/session/...` | ❌ W0 | ⬜ pending |
 
 *The planner populates the full per-task map. Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -46,7 +46,7 @@ created: 2026-06-20
 
 ## Wave 0 Requirements
 
-- [ ] `services/gateway/internal/session/*_test.go` — testcontainers proofs: (1) restart → no false offline, (2) two-instance rediscoverable routing, (3) idempotent sweep
+- [ ] `services/device-gateway/session/*_test.go` — testcontainers proofs: (1) restart → no false offline, (2) two-instance rediscoverable routing, (3) idempotent sweep
 - [ ] Reuse existing testcontainers Postgres harness from Phase 0/1 (do not re-scaffold)
 
 *Existing testcontainers + testify infrastructure from Phase 0/1 covers the framework; new test files are session-specific.*

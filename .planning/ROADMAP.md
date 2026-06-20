@@ -97,8 +97,16 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
+**Wave 1**
+
 - [ ] 02-01-PLAN.md — Durable session slice: migration 00008 (gateway_instance_id + partial indexes), session.sql queries, session repository/service, online_status derived from last_seen + persisted in Postgres, wired into ingest+tcp+main (Wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 02-02-PLAN.md — Restart-safety + heartbeat-timeout sweep: idempotent SweepStale, ticker Sweeper, no boot mass-offline, restart no-false-offline test (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 02-03-PLAN.md — Multi-replica rediscoverable routing: per-pod Registry, GetActiveSession, gateway_instance_id rediscovery, SIM-02 e2e extension, README (Wave 3)
 
 ### Phase 3: CDC + Broker Plumbing

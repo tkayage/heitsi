@@ -397,20 +397,23 @@ ALTER TABLE gateway.device_connection_session DROP COLUMN IF EXISTS gateway_inst
 
 **If this table looks short:** every load-bearing technical claim is `[VERIFIED]` against the codebase; the assumptions above are the genuine gray areas the planner should confirm.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Is the per-frame `last_seen_at` bump on the critical ACK path, best-effort, or coalesced?**
    - What we know: Phase-1's invariant is persist-raw → prompt ACK; `Touch` is a single-statement upsert.
    - What's unclear: whether to run `Touch` synchronously (simplest, correct, slight latency), best-effort (log-and-continue so a session-write failure never blocks ingest), or coalesced (only write if last_seen moved > N seconds, to cut write volume from chatty devices).
    - Recommendation: Start synchronous + best-effort-on-error (a Touch failure logs and continues; never drops the conn or suppresses the ACK). Add coalescing only if a write-volume problem is demonstrated. Flag for the planner to make the explicit task decision.
+   - RESOLVED: synchronous + best-effort-on-error `Touch`; never blocks/suppresses the ACK. Locked in Plan 01 (T-02-04 + prohibitions).
 
 2. **Expose a read endpoint for session/online state now, or defer to the Phase-5 BFF?** (CONTEXT discretion)
    - What we know: BFFs reading read-models are Phase 5 (BFF-01); a minimal `/internal` debug read could aid this phase's verification.
    - Recommendation: Defer the customer/admin-facing read to Phase 5. If a verification aid is wanted, add a tiny internal/debug query used only by the tests, not a public route — keeps scope tight.
+   - RESOLVED: deferred to Phase 5; no public route added. Internal `GetActiveSession` query exists for tests only (Plan 03).
 
 3. **Enforce single-active-session with a partial unique index, or rely on supersede-ordering alone?**
    - What we know: Pattern 4 supersedes in the same `Open` tx; a partial unique index `WHERE disconnected_at IS NULL` is a hard guard.
    - Recommendation: Implement supersede-first ordering; treat the partial unique index as optional defense-in-depth the planner may add (verify it doesn't break the legitimate reconnect path under the tx ordering).
+   - RESOLVED: supersede-ordering only; partial unique index deliberately omitted (would turn a reconnect race into an insert failure). Locked in Plan 01.
 
 ## Environment Availability
 
