@@ -22,7 +22,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 0: Foundations + Tenant/Partitioned Schema** - Monorepo skeleton, service template, tenant model, partitioned tenant-leading DDL, RLS, event envelope (completed 2026-06-20)
 - [x] **Phase 1: Gateway Codec + Ingest Write-Path** - Fresh JT808/1078 codec (escape/checksum/version/BCD/time correct), TCP framing guards, raw-then-normalized in one tx, simulator harness (completed 2026-06-20)
-- [ ] **Phase 2: Gateway State + Sessions** - Durable, restart-safe device session and online/offline state derived from last_seen + heartbeat sweep
+- [x] **Phase 2: Gateway State + Sessions** - Durable, restart-safe device session and online/offline state derived from last_seen + heartbeat sweep (completed 2026-06-20)
 - [ ] **Phase 3: CDC + Broker Plumbing** - Debezium Server → NATS JetStream with slot/WAL safety, subject routing, durable consumers, retention sizing
 - [ ] **Phase 4: First Consumer End-to-End — Tracking, then Alerts + Device Health** - Idempotent consumers + read models proving the full spine, then widened on the same backbone
 - [ ] **Phase 5: Commands + Subscription + Notifications + BFFs** - Command write-path, entitlement gating, email/SMS notifications, and tenant-aware read-model BFF APIs
@@ -94,7 +94,7 @@ Plans:
   2. Restarting the gateway mid-session does not produce false offline alerts and does not lose the device→session mapping needed to route commands once the device reconnects
   3. Per-pod live-socket routing is ephemeral but rediscoverable on device reconnect, so the design supports more than one gateway replica
 
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -107,7 +107,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 02-03-PLAN.md — Multi-replica rediscoverable routing: per-pod Registry, GetActiveSession, gateway_instance_id rediscovery, SIM-02 e2e extension, README (Wave 3)
+- [x] 02-03-PLAN.md — Multi-replica rediscoverable routing: per-pod Registry, GetActiveSession, gateway_instance_id rediscovery, SIM-02 e2e extension, README (Wave 3)
 
 ### Phase 3: CDC + Broker Plumbing
 
@@ -164,7 +164,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 0. Foundations + Tenant/Partitioned Schema | 4/4 | Complete    | 2026-06-20 |
 | 1. Gateway Codec + Ingest Write-Path | 4/4 | Complete   | 2026-06-20 |
-| 2. Gateway State + Sessions | 2/3 | In Progress|  |
+| 2. Gateway State + Sessions | 3/3 | Complete   | 2026-06-20 |
 | 3. CDC + Broker Plumbing | 0/TBD | Not started | - |
 | 4. Tracking + Alerts + Device Health | 0/TBD | Not started | - |
 | 5. Commands + Subscription + Notifications + BFFs | 0/TBD | Not started | - |
