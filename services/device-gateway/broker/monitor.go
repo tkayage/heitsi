@@ -113,6 +113,12 @@ func NewMonitor(pool *pgxpool.Pool, log *slog.Logger, slotName string, interval 
 	if interval <= 0 {
 		interval = DefaultMonitorInterval
 	}
+	// probe() unconditionally logs on every tick; a nil logger would panic on the hot
+	// maintenance path (WR-01). Default it like the sibling Provisioner does so a
+	// caller (or a test mirroring the provisioner's New(js, nil)) can pass nil safely.
+	if log == nil {
+		log = slog.Default()
+	}
 	return &Monitor{q: sqlc.New(pool), log: log, slotName: slotName, interval: interval}
 }
 
