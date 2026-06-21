@@ -92,11 +92,12 @@ set `app.tenant_id` via `set_config(...,false)` inside a `+goose StatementBegin`
 **Claim query** (clone the guarded `UPDATE ... WHERE status=... :execrows` shape; 1 row = this replica won):
 ```sql
 -- name: ClaimCommandForDispatch :one
--- No tenant filter (FORCE-RLS scopes it on the WithTenant tx); every value a bound @-param.
+-- gateway.device_command has NO RLS (D-09) — the claim MUST carry tenant_id = @tenant_id explicitly;
+-- there is no FORCE-RLS backstop on gateway.* tables. Every value is a bound @-param.
 UPDATE gateway.device_command
 SET status = 'dispatching', sent_at = now(), updated_at = now()
-WHERE id = @id AND status = 'pending' AND expires_at > now()
-RETURNING id, device_id, command_type, command_payload;
+WHERE tenant_id = @tenant_id AND id = @id AND status = 'pending' AND expires_at > now()
+RETURNING id, device_id, command_type, command_payload, correlation_id;
 ```
 NOTE: `gateway.device_command` is NOT under RLS (00006 D-09 — gateway tables are tenant_id-scoped
 only). So unlike `alert.sql`, the command claim runs under `WithTenant` for the GUC discipline but
@@ -140,6 +141,10 @@ if !ok { return nil /* not owned here → Nak/redeliver via instance routing lat
 frame, _ := jt808.EncodeXxxFrame(phone, serial, ...)   // internal/jt808/encode.go
 _, err := conn.Write(jt808.FrameWire(frame))           // frame.go FrameWire wraps 0x7e + escape
 ```
+After the wire write the dispatcher records the platform-message serial it used on the command row
+(`RecordDispatchSerial(tenant_id, id, serial)`, added by migration 00018's `device_command.dispatch_serial`)
+so the device's inbound 0x0001 general-response (whose ackSerial equals that serial) can be resolved back
+to `correlation_id` (Response Correlation, RESEARCH Pattern 3 / CMD-03 wiring in `ingest/service.go`).
 The dispatcher binds `device.command.created` via the SAME `consumer.New` spine and `processed_event`
 ledger (`Durable: "command-dispatcher"`). Concurrent-run wiring: clone `cmd/alert/main.go` lines 79-118
 (consumer + sweeper run under one shutdown ctx, gate pool.Close on both).

@@ -450,22 +450,19 @@ RETURNING id, device_id, command_type, command_payload;
 | A7 | Default plan tiers Basic/Pro/Enterprise with the listed entitlements/limits | Subscription slice | LOW — discretion item; exact numbers to be set in the seed migration. |
 | A8 | JT808 command/response correlation uses the platform-message serial recorded at dispatch time | Pattern 3 | MEDIUM — exact 0x0001 general-response mapping must be verified against captured MC105 frames (memory `mc105-captured-frames`) and the existing jt808 codec. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Notification trigger: event vs. read-model poll?**
+1. **Notification trigger: event vs. read-model poll?** → **RESOLVED: option (a).**
    - What we know: `read_model.notification_request` rows are written by the alert consumer (00013); the alert service does NOT currently publish a `notification.requested` event. `telemetry.alarm.created` exists on the bus.
-   - What's unclear: Does the notification consumer (a) bind `telemetry.alarm.created` and look up the matching `notification_request` rows, or (b) require the alert service to publish a new `notification.requested` outbox event the consumer binds to?
-   - Recommendation: Prefer (b) for clean event-driven decoupling — add a `notification.requested` subject to the allow-list and have the alert effect emit one outbox row per request. But (a) is viable with the existing data. **Lock this with the user/planner; it shapes the alert-service touch and the consumer's subject bind.**
+   - Resolution: The notification consumer binds `telemetry.alarm.created` and reads `read_model.notification_request` for the alert (option a). Option (b) — adding a `notification.requested` outbox subject — is rejected for this phase because it would require touching the alert service + `ingest/outbox.go`'s allow-list, which are OUT of 05-03's `files_modified`. Locked in CONTEXT.md (Notification Delivery) and 05-03 Task 3 (handler binds `telemetry.alarm.created`, drains `notification_request`; no alert-service/outbox change).
 
-2. **Command dispatcher locality (single vs multi-replica).**
+2. **Command dispatcher locality (single vs multi-replica).** → **RESOLVED: in-gateway goroutine (single-replica v1).**
    - What we know: `session.Registry` is process-local; `gateway_instance_id` is the durable cross-pod indirection.
-   - What's unclear: Does dev/v1 assume one gateway replica?
-   - Recommendation: Assume single gateway replica for v1 → in-gateway-goroutine dispatcher (simplest correct). Document the instance-routed path as the multi-replica upgrade. Confirm with user.
+   - Resolution: v1 assumes one gateway replica → the dispatcher runs as an IN-GATEWAY goroutine wired in `main.go` alongside `tcpSrv` (not a detached `cmd/command-dispatcher` binary). Multi-replica routing via `gateway_instance_id` is the documented future path, not built now. Locked in CONTEXT.md (Command Dispatch & Video Skeleton — Dispatcher LOCALITY) and 05-01 (Task 2 dispatcher.go + Task 3 main.go goroutine wiring).
 
-3. **Customer/Mobile BFF surface scope.**
+3. **Customer/Mobile BFF surface scope.** → **RESOLVED: per-BFF route subsets via a RouteSet selector.**
    - What we know: admin = manage (customers/fleets/vehicles/devices/subscriptions), customer = their fleet's tracking/alerts/health/notifications, mobile = a subset (live location + alert feed).
-   - What's unclear: Exact endpoint list per BFF, and whether admin gets write endpoints (e.g. assign plan) in this phase.
-   - Recommendation: Start each BFF from the `cmd/bff` read-model template; admin adds the command-write + plan-assign endpoints; customer/mobile are read-only subsets. Planner enumerates per requirement.
+   - Resolution: `api.HandlerConfig` carries a `RouteSet` selector; each BFF mounts only its subset. admin = manage + the command-write POST /devices/{id}/commands (05-01) + GET /entitlements (05-02) + plan/subscription views (admin gets the write endpoints this phase); customer = fleet tracking/alerts/health/notifications read-only (admin+operator); mobile = read-only live location + alert feed. Locked in CONTEXT.md (BFF Auth & RBAC) and 05-04 Task 2 (mountAdminRoutes/mountCustomerRoutes/mountMobileRoutes + TestRouteSetMounts proving admin-only command-write).
 
 ## Environment Availability
 
