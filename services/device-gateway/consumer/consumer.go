@@ -41,6 +41,14 @@ type Config struct {
 	FilterSubjects []string // plural subject bind (alert)
 	Apply          ApplyFunc
 	Logger         *slog.Logger
+	// NoTermOnParseError, when true, makes an UNPARSEABLE envelope Nak (redeliver)
+	// instead of Term (drop). The alert consumer sets this so a poison SOS-bearing
+	// message is NEVER dropped from redelivery (ALR-03 / RESEARCH Pitfall 3, threat
+	// T-04-09). The default (false) Term's poison messages to bound redelivery —
+	// safe for consumers that carry no SOS (tracking/device-health). MaxDeliver is
+	// already -1, so a Nak'd message redelivers indefinitely under back-pressure
+	// rather than being silently lost.
+	NoTermOnParseError bool
 }
 
 // Consumer is the durable pull consumer + run loop. It holds the effect pool
@@ -141,9 +149,20 @@ func (c *Consumer) Run(ctx context.Context) error {
 func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 	var env events.Envelope
 	if err := json.Unmarshal(msg.Data(), &env); err != nil {
-		// Unparseable poison message: tracking carries no SOS, so Term'ing it (drop
-		// from redelivery) is safe and bounds redelivery (threat T-04-03). The alert
-		// consumer overrides this to never Term an SOS-bearing message.
+		// Unparseable poison message. The DEFAULT (Term) drops it from redelivery —
+		// safe for consumers that carry no SOS (tracking/device-health), bounds
+		// redelivery (threat T-04-03). The alert consumer sets NoTermOnParseError so
+		// it Naks instead: an unparseable message MIGHT be an SOS, which must NEVER
+		// be dropped (ALR-03 / RESEARCH Pitfall 3, threat T-04-09); it redelivers
+		// (MaxDeliver -1) rather than being silently lost.
+		if c.cfg.NoTermOnParseError {
+			c.logger.Error("consumer: unparseable envelope, naking (never Term — may be SOS)",
+				"durable", c.cfg.Durable, "error", err)
+			if nerr := msg.Nak(); nerr != nil {
+				c.logger.Error("consumer: nak failed", "durable", c.cfg.Durable, "error", nerr)
+			}
+			return
+		}
 		c.logger.Error("consumer: unparseable envelope, terminating message",
 			"durable", c.cfg.Durable, "error", err)
 		if terr := msg.Term(); terr != nil {
