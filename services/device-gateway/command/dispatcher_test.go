@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,8 +57,12 @@ func newCmdHarness(t *testing.T) *cmdHarness {
 	require.NoError(t, err)
 	_, err = adminPool.Exec(ctx, "INSERT INTO gateway.vehicles (id, tenant_id) VALUES ($1, $2)", vehicleID, tenantID)
 	require.NoError(t, err)
+	// serial is the JT808 terminal phone: an even-length decimal BCD string (the
+	// dispatcher encodes a platform→device frame addressed to it). Derive a unique
+	// 12-digit numeric serial from the device id so concurrent harnesses don't collide.
+	serial := numericSerial(deviceID)
 	_, err = adminPool.Exec(ctx, "INSERT INTO gateway.devices (id, tenant_id, vehicle_id, serial) VALUES ($1, $2, $3, $4)",
-		deviceID, tenantID, vehicleID, "MC105-CMD-"+deviceID.String()[:8])
+		deviceID, tenantID, vehicleID, serial)
 	require.NoError(t, err)
 
 	return &cmdHarness{
@@ -67,6 +72,23 @@ func newCmdHarness(t *testing.T) *cmdHarness {
 }
 
 func pgUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
+
+// numericSerial derives a unique even-length decimal (BCD-valid) terminal phone from
+// a device id, so the dispatcher's platform→device frame encode (encodeBCDPhone) does
+// not reject the serial as non-BCD.
+func numericSerial(id uuid.UUID) string {
+	b := id[:6] // 6 bytes → 12 decimal digits
+	var sb strings.Builder
+	for _, x := range b {
+		sb.WriteString(twoDigits(x))
+	}
+	return sb.String()
+}
+
+func twoDigits(x byte) string {
+	const d = "0123456789"
+	return string([]byte{d[(int(x)/10)%10], d[int(x)%10]})
+}
 
 // seedCommand inserts a pending device_command for the harness tenant/device with the
 // given command_type and expires_at, returning its id (== correlation_id).

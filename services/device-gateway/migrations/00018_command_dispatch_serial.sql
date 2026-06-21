@@ -26,7 +26,27 @@ ALTER TABLE gateway.device_command
 CREATE INDEX device_command_tenant_device_dispatch_serial_idx
     ON gateway.device_command (tenant_id, device_id, dispatch_serial);
 
+-- Command-dispatch / response-correlation grants (mirrors 00014_alert_sweep_grants
+-- for the command path). The in-gateway command dispatcher and the inbound-0x0001
+-- response-correlation branch run on the consumer-spine effect pool as the non-owner
+-- heitsi_app role (the same role + WithTenant discipline as every other consumer).
+-- gateway.device_command has NO RLS (D-09) — tenant isolation is the EXPLICIT
+-- tenant_id predicate carried by every command query, NOT a policy — so these grants
+-- give heitsi_app the table-scoped DML the dispatcher/correlator need:
+--   * device_command:          SELECT (resolve/get), UPDATE (guarded claim + record
+--                              serial + mark acknowledged), INSERT (the admin write API
+--                              persists the command on this same role in deployment).
+--   * device_command_response: INSERT (store the device response) + SELECT (diagnostics).
+--   * devices:                 SELECT (resolve the terminal serial to encode the frame).
+-- No write access beyond these is granted; gateway.* stays owner-written elsewhere.
+GRANT SELECT, INSERT, UPDATE ON gateway.device_command          TO heitsi_app;
+GRANT SELECT, INSERT         ON gateway.device_command_response TO heitsi_app;
+GRANT SELECT                 ON gateway.devices                 TO heitsi_app;
+
 -- +goose Down
+REVOKE SELECT                 ON gateway.devices                 FROM heitsi_app;
+REVOKE SELECT, INSERT         ON gateway.device_command_response FROM heitsi_app;
+REVOKE SELECT, INSERT, UPDATE ON gateway.device_command          FROM heitsi_app;
 DROP INDEX IF EXISTS gateway.device_command_tenant_device_dispatch_serial_idx;
 ALTER TABLE gateway.device_command
     DROP COLUMN IF EXISTS dispatch_serial;
