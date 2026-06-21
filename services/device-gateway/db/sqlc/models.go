@@ -17,6 +17,11 @@ type GatewayCustomer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type GatewayDebeziumHeartbeat struct {
+	ID            int32              `json:"id"`
+	LastHeartbeat pgtype.Timestamptz `json:"last_heartbeat"`
+}
+
 type GatewayDevice struct {
 	ID        pgtype.UUID        `json:"id"`
 	TenantID  pgtype.UUID        `json:"tenant_id"`
@@ -193,6 +198,17 @@ type GatewayFleet struct {
 	CustomerID pgtype.UUID        `json:"customer_id"`
 	Name       string             `json:"name"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type GatewayOutboxEvent struct {
+	ID            pgtype.UUID        `json:"id"`
+	AggregateType string             `json:"aggregate_type"`
+	AggregateID   string             `json:"aggregate_id"`
+	EventType     string             `json:"event_type"`
+	Subject       string             `json:"subject"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	Payload       []byte             `json:"payload"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type GatewayTenant struct {
