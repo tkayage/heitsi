@@ -120,12 +120,14 @@ None yet.
 - [Phase 1]: Needs a captured real MC105 frame to validate codec (research flag — version negotiation, escaping/checksum, reassembly).
 - [Phase 3]: Subject-routing mechanism (Outbox + Outbox Event Router SMT vs SMT topic-rewrite) is a MEDIUM-confidence decision — spike before committing schema.
 - [Phase 5]: OIDC/JWKS + claim-to-tenant mapping depends on the chosen IdP — verify during BFF/auth planning.
+- [Phase 3 — OPEN]: Debezium dies ~10s after start on an idle stack. The WAL-safety heartbeat `UPDATE gateway.debezium_heartbeat` (table is in `table.include.list`) is emitted as a CDC event the Outbox SMT can't route, published to a subject outside `telemetry.>`/`device.>` → `503 No Responders` → engine exit. Masked previously because `e2e-cdc-check.sh` observes its event before the 10s heartbeat fires. Fix lives in `infrastructure/docker/debezium/application.properties` and implicates the WAL-safety design (CDC-04): likely drop `gateway.debezium_heartbeat` from `table.include.list` (keep it in the publication + keep `heartbeat.action.query` so the slot still advances), but the slot-advancement claim in the config comment must be re-verified. Compose-side (migrate ordering + stream provisioning) is fixed (quick tasks cr3, ekz).
 
 ### Quick Tasks Completed
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260621-cr3 | Fix docker-compose so migrations run before Debezium starts (one-shot migrate service; debezium depends_on service_completed_successfully) | 2026-06-21 | bba1c8b | [260621-cr3-fix-docker-compose-so-migrations-run-bef](./quick/260621-cr3-fix-docker-compose-so-migrations-run-bef/) |
+| 260621-ekz | Add one-shot nats-box provision-stream service (creates HEITSI_EVENTS before Debezium) + correct NATS readiness gating (distroless image has no healthcheck; poll `nats stream ls`) | 2026-06-21 | 8daf3d6 | [260621-ekz-add-a-one-shot-nats-box-service-to-compo](./quick/260621-ekz-add-a-one-shot-nats-box-service-to-compo/) |
 
 ## Deferred Items
 
