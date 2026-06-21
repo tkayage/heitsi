@@ -31,6 +31,9 @@ const (
 	// streamMaxBytes disk-bounds the stream (1 GiB dev cap). Sized against real
 	// throughput × retention before prod.
 	streamMaxBytes = 1 << 30
+	// connectTimeout bounds the startup NATS dial so a hung/slow endpoint cannot
+	// stall boot indefinitely (WR-03).
+	connectTimeout = 5 * time.Second
 )
 
 // streamSubjects are the wildcard subjects the one stream captures. The outbox
@@ -81,7 +84,18 @@ func (p *Provisioner) EnsureStream(ctx context.Context) error {
 // return (the gateway does not publish from Go; Debezium is the only publisher, so
 // no long-lived connection is needed in this phase).
 func Provision(ctx context.Context, natsURL string, logger *slog.Logger) error {
-	nc, err := nats.Connect(natsURL)
+	// nats.Connect's default behavior can block on DNS/dial and ignores ctx; since
+	// main.go calls this synchronously before the server starts, a hung/slow NATS
+	// endpoint would stall boot with no way to abort (WR-03). Bound the connect with
+	// an explicit timeout, disable connect-time retry so a dead endpoint fails fast,
+	// and honor an already-cancelled ctx (e.g. shutdown during startup).
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("broker: connect nats %q: %w", natsURL, err)
+	}
+	nc, err := nats.Connect(natsURL,
+		nats.Timeout(connectTimeout),
+		nats.RetryOnFailedConnect(false),
+	)
 	if err != nil {
 		return fmt.Errorf("broker: connect nats %q: %w", natsURL, err)
 	}
