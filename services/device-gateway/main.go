@@ -22,6 +22,7 @@ import (
 
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
+	"github.com/heitsi/heitsi/services/device-gateway/broker"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
@@ -65,6 +66,19 @@ func main() {
 		}
 		logger.Info("migrations applied")
 		return
+	}
+
+	// 3b. NATS JetStream stream provisioning (Phase 3 CDC infra). The HEITSI_EVENTS
+	//     stream MUST exist before Debezium publishes, else JetStream drops messages
+	//     for subjects bound to no stream (RESEARCH Open Q#3). CreateOrUpdateStream is
+	//     idempotent, so running it at every startup converges the topology. When
+	//     NATS_URL is empty (local non-CDC runs) we log and skip rather than fail —
+	//     the gateway's ingest write-path does not depend on NATS being up.
+	if cfg.NATSURL == "" {
+		logger.Info("NATS_URL unset; skipping JetStream stream provisioning (non-CDC run)")
+	} else if err := broker.Provision(ctx, cfg.NATSURL, logger); err != nil {
+		logger.Error("jetstream stream provisioning failed", "error", err)
+		os.Exit(1)
 	}
 
 	// 4. HandlerConfig — the single wiring seam (D-12) carrying the base logger
