@@ -304,6 +304,31 @@ type ReadModelRoutePoint struct {
 	GpsTime    pgtype.Timestamptz `json:"gps_time"`
 }
 
+type ReadModelSubscriptionPlan struct {
+	Code                     string             `json:"code"`
+	DisplayName              string             `json:"display_name"`
+	GpsTracking              bool               `json:"gps_tracking"`
+	AiAlerts                 bool               `json:"ai_alerts"`
+	Notifications            bool               `json:"notifications"`
+	Video                    bool               `json:"video"`
+	ApiAccess                bool               `json:"api_access"`
+	MaxVehicles              *int32             `json:"max_vehicles"`
+	MaxDevices               *int32             `json:"max_devices"`
+	RetentionDays            *int32             `json:"retention_days"`
+	NotificationVolumeLimit  *int32             `json:"notification_volume_limit"`
+	NotificationVolumeWindow string             `json:"notification_volume_window"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+}
+
+type ReadModelTenantSubscription struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	ID        pgtype.UUID        `json:"id"`
+	PlanCode  string             `json:"plan_code"`
+	Status    string             `json:"status"`
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ReadModelTrip struct {
 	TenantID  pgtype.UUID        `json:"tenant_id"`
 	ID        pgtype.UUID        `json:"id"`
