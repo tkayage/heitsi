@@ -28,6 +28,36 @@ func (q *Queries) AcknowledgeAlert(ctx context.Context, id pgtype.UUID) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const getAlertByID = `-- name: GetAlertByID :one
+SELECT tenant_id, id, vehicle_id, device_id, alert_source, alert_type, severity, status, opened_at, acknowledged_at, resolved_at, detail
+FROM read_model.alert
+WHERE id = $1
+`
+
+// Read API (plan 04-04): fetch a single alert by id for the acknowledge handler to
+// disambiguate the :execrows 0-rows case (404 not-found-for-tenant vs 409 not-'new')
+// and to return the acknowledged row. RLS scopes it — a cross-tenant id is hidden and
+// raises pgx.ErrNoRows. NO explicit tenant filter (the FORCE-RLS policy is the gate).
+func (q *Queries) GetAlertByID(ctx context.Context, id pgtype.UUID) (ReadModelAlert, error) {
+	row := q.db.QueryRow(ctx, getAlertByID, id)
+	var i ReadModelAlert
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.VehicleID,
+		&i.DeviceID,
+		&i.AlertSource,
+		&i.AlertType,
+		&i.Severity,
+		&i.Status,
+		&i.OpenedAt,
+		&i.AcknowledgedAt,
+		&i.ResolvedAt,
+		&i.Detail,
+	)
+	return i, err
+}
+
 const getOpenAlert = `-- name: GetOpenAlert :one
 SELECT tenant_id, id, vehicle_id, device_id, alert_source, alert_type, severity, status, opened_at, acknowledged_at, resolved_at, detail
 FROM read_model.alert

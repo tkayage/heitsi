@@ -44,6 +44,7 @@ func Handler(config *HandlerConfig) http.Handler {
 
 	mountProtectedRoutes(r)
 	mountTrackingRoutes(r, config)
+	mountAlertRoutes(r, config)
 	return r
 }
 
@@ -90,6 +91,22 @@ func mountTrackingRoutes(r chi.Router, config *HandlerConfig) {
 		r.Get("/vehicles/{id}/location", config.VehicleLocation)
 		r.Get("/vehicles/{id}/route", config.RouteHistory)
 		r.Get("/vehicles/{id}/trips", config.VehicleTrips)
+	})
+}
+
+// mountAlertRoutes wires the Alert lifecycle read APIs (ALR-07) behind a role gate,
+// mirroring mountTrackingRoutes. GET /alerts lists the tenant's alerts (read-model
+// only); POST /alerts/{id}/ack acknowledges the caller's own 'new' alert — a WRITE
+// that STILL goes through WithTenant, so RLS WITH CHECK admits only the caller
+// tenant's alert (a cross-tenant id → 404). Both are served by cmd/bff (read-model +
+// tenant-scoped lifecycle write; no gateway-table access).
+func mountAlertRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		// admin and operator may list + acknowledge alerts; the gate proves the
+		// access-control wiring (TEN-03), trust deferred to Phase 5.
+		r.Use(RequireRole("admin", "operator"))
+		r.Get("/alerts", config.ListAlerts)
+		r.Post("/alerts/{id}/ack", config.AcknowledgeAlert)
 	})
 }
 

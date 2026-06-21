@@ -43,6 +43,15 @@ WHERE vehicle_id = @vehicle_id AND alert_type = @alert_type AND status <> 'resol
 ORDER BY opened_at DESC
 LIMIT 1;
 
+-- name: GetAlertByID :one
+-- Read API (plan 04-04): fetch a single alert by id for the acknowledge handler to
+-- disambiguate the :execrows 0-rows case (404 not-found-for-tenant vs 409 not-'new')
+-- and to return the acknowledged row. RLS scopes it — a cross-tenant id is hidden and
+-- raises pgx.ErrNoRows. NO explicit tenant filter (the FORCE-RLS policy is the gate).
+SELECT tenant_id, id, vehicle_id, device_id, alert_source, alert_type, severity, status, opened_at, acknowledged_at, resolved_at, detail
+FROM read_model.alert
+WHERE id = @id;
+
 -- name: AcknowledgeAlert :execrows
 -- Lifecycle new→acknowledged. :execrows returns 1 when the alert was 'new' (the
 -- transition fired), 0 otherwise (already acknowledged/resolved — idempotent, the
