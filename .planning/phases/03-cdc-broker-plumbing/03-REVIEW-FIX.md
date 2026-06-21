@@ -2,9 +2,9 @@
 phase: 03-cdc-broker-plumbing
 fixed_at: 2026-06-21T00:00:00Z
 review_path: .planning/phases/03-cdc-broker-plumbing/03-REVIEW.md
-iteration: 1
-findings_in_scope: 7
-fixed: 7
+iteration: 2
+findings_in_scope: 9
+fixed: 9
 skipped: 0
 status: all_fixed
 ---
@@ -13,7 +13,25 @@ status: all_fixed
 
 **Fixed at:** 2026-06-21
 **Source review:** .planning/phases/03-cdc-broker-plumbing/03-REVIEW.md
-**Iteration:** 1
+**Iteration:** 2 (auto fix+review loop)
+
+## Iteration 2 — regressions caught by the re-review (both fixed)
+
+The iteration-1 fixes were re-reviewed and two were found to not fully close their defect:
+
+- **WR-06** (`d05a463`) — the BL-01 "fix" guarded `pgtype.Timestamptz.Valid`, but producers
+  hardcoded `Valid: true` even for a zero time, so the `received_at` fallback was dead code.
+  Fixed so producer and guard agree: `normalize.go` sets `Valid: !GpsTime.IsZero()` (position
+  + alarm) and `repository.go persistEventsTx` requires `.Valid && !.Time.IsZero()` before
+  using device time. Added regression test `TestNormalizeZeroDeviceTimeNotValid`. No path can
+  now stamp `0001-01-01` onto `OccurredAt`.
+- **WR-07** (`61c3812`) — `scripts/e2e-wal-safety-check.sh` `grep -cF … || echo 0` double-emitted
+  `0`, producing a multiline `REPLAY_COUNT` and a `[[` syntax error. Replaced with
+  `grep -F … | wc -l | tr -d ' '` + `:-0` guard → guaranteed single-line integer.
+
+Verified: `go build ./...`, `go vet`, `go test ./ingest/... ./broker/...`, and `bash -n` all green.
+
+## Iteration 1 — original findings
 
 **Summary:**
 - Findings in scope: 7 (Critical + Blocker + Warning)
