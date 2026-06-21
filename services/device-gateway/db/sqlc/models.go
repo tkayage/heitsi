@@ -240,6 +240,26 @@ type PgReplicationSlot struct {
 	RestartLsn interface{} `json:"restart_lsn"`
 }
 
+type ReadModelProcessedEvent struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	EventID     pgtype.UUID        `json:"event_id"`
+	Consumer    string             `json:"consumer"`
+	ProcessedAt pgtype.Timestamptz `json:"processed_at"`
+}
+
+type ReadModelRoutePoint struct {
+	TenantID   pgtype.UUID        `json:"tenant_id"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+	ID         pgtype.UUID        `json:"id"`
+	VehicleID  pgtype.UUID        `json:"vehicle_id"`
+	DeviceID   pgtype.UUID        `json:"device_id"`
+	Latitude   *float64           `json:"latitude"`
+	Longitude  *float64           `json:"longitude"`
+	Speed      *float64           `json:"speed"`
+	Heading    *float64           `json:"heading"`
+	GpsTime    pgtype.Timestamptz `json:"gps_time"`
+}
+
 type ReadModelVehicleLatestLocation struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	VehicleID      pgtype.UUID        `json:"vehicle_id"`
@@ -249,5 +269,19 @@ type ReadModelVehicleLatestLocation struct {
 	Speed          *float64           `json:"speed"`
 	Heading        *float64           `json:"heading"`
 	LastPositionAt pgtype.Timestamptz `json:"last_position_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ReadModelVehicleTrackState struct {
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	VehicleID      pgtype.UUID        `json:"vehicle_id"`
+	OpenTripID     pgtype.UUID        `json:"open_trip_id"`
+	DistanceM      float64            `json:"distance_m"`
+	LastReceivedAt pgtype.Timestamptz `json:"last_received_at"`
+	LastLat        *float64           `json:"last_lat"`
+	LastLon        *float64           `json:"last_lon"`
+	StoppedSince   pgtype.Timestamptz `json:"stopped_since"`
+	Moving         bool               `json:"moving"`
+	IgnitionOn     bool               `json:"ignition_on"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
