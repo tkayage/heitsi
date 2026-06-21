@@ -23,6 +23,8 @@ import (
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
 	"github.com/heitsi/heitsi/services/device-gateway/broker"
+	"github.com/heitsi/heitsi/services/device-gateway/command"
+	"github.com/heitsi/heitsi/services/device-gateway/consumer"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
 	"github.com/heitsi/heitsi/services/device-gateway/ingest"
 	"github.com/heitsi/heitsi/services/device-gateway/internal/jt808"
@@ -30,6 +32,11 @@ import (
 	"github.com/heitsi/heitsi/services/device-gateway/tcp"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 )
+
+// subjectCommandCreated is the locked outbox subject the in-gateway command dispatcher
+// consumes (the server-side allow-list value; matches command.subjectCommandCreated and
+// ingest's subjectCommand). Declared here so the composition root binds the same value.
+const subjectCommandCreated = "device.command.created"
 
 func main() {
 	// -migrate runs the embedded goose up-migrations and exits. Migrations are
@@ -118,7 +125,9 @@ func main() {
 	// not tenant data). A CDC-disabled local run with no slot logs at debug and
 	// continues — it never crashes. Started below under the shared shutdownCtx.
 	slotMonitor := broker.NewMonitor(pool, logger, cfg.SlotName, cfg.MonitorInterval)
-	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
+	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).
+		WithSession(sessionSvc).
+		WithCommandCorrelator(command.CorrelateResponse)
 	// Per-pod ephemeral routing cache (GW-07 crit 3): device_id → live net.Conn,
 	// bound on the first resolvable frame and unbound on disconnect. It holds the
 	// unserializable, process-local socket only; the durable cross-pod indirection
@@ -134,6 +143,24 @@ func main() {
 		InstanceID: cfg.GatewayInstanceID,
 		Registry:   registry,
 	})
+
+	// In-gateway command dispatcher (CMD-02): a durable JetStream pull consumer on
+	// device.command.created that claims each persisted command (guarded UPDATE, no
+	// double-dispatch), reaches the device's live net.Conn via the SAME process-local
+	// registry the TCP server binds, encodes a JT808 frame, writes it, and records the
+	// dispatch_serial so the inbound 0x0001 correlates back (CMD-03). It MUST run
+	// IN-PROCESS — only this process owns the socket (Pitfall 1); it is NOT a detached
+	// cmd/ binary. It binds the SAME consumer spine + processed_event ledger as every
+	// other consumer (Durable "command-dispatcher"). Started below under shutdownCtx
+	// only when NATS is configured (a non-CDC local run skips it, like provisioning).
+	dispatcher := command.NewDispatcher(registry, logger)
+	commandConsumer := consumer.New(consumer.Config{
+		NATSURL:       cfg.NATSURL,
+		Durable:       "command-dispatcher",
+		FilterSubject: subjectCommandCreated,
+		Apply:         dispatcher.Apply,
+		Logger:        logger,
+	}, pool)
 
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02). A bare
 	//    http.ListenAndServe sets no timeouts, leaving a slow-loris / resource
@@ -192,6 +219,22 @@ func main() {
 		slotMonitor.Run(shutdownCtx)
 	}()
 
+	// In-gateway command dispatcher runs under the SAME shutdownCtx. It is started only
+	// when NATS is configured (a non-CDC local run has no stream to pull from, mirroring
+	// the provisioning skip above). dispatchDone gates the deferred pool.Close so an
+	// in-flight claim/dispatch tx is not aborted at shutdown.
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		if cfg.NATSURL == "" {
+			logger.Info("NATS_URL unset; command dispatcher not started (non-CDC run)")
+			return
+		}
+		if derr := commandConsumer.Run(shutdownCtx); derr != nil && shutdownCtx.Err() == nil {
+			logger.Error("command dispatcher exited", "error", derr)
+		}
+	}()
+
 	select {
 	case err := <-serveErr:
 		// A listener exited on its own (not via shutdown): if it is a real error,
@@ -237,6 +280,14 @@ func main() {
 			logger.Info("slot monitor stopped")
 		case <-drainCtx.Done():
 			logger.Warn("slot monitor stop deadline exceeded; proceeding to shutdown")
+		}
+		// Wait for the command dispatcher to stop before the deferred pool.Close, so an
+		// in-flight claim/dispatch tx is not aborted under it.
+		select {
+		case <-dispatchDone:
+			logger.Info("command dispatcher stopped")
+		case <-drainCtx.Done():
+			logger.Warn("command dispatcher stop deadline exceeded; proceeding to shutdown")
 		}
 		logger.Info("device-gateway stopped cleanly")
 	}

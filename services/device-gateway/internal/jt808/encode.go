@@ -208,6 +208,20 @@ func EncodeGeneralResponse(phone string, serial, ackSerial, ackMsgID uint16, res
 	return frameReply(0x8001, phone, serial, body)
 }
 
+// EncodeDeviceGeneralResponse builds a DEVICE→platform 0x0001 terminal general-
+// response frame (the inverse direction of the platform's 0x8001). The body layout is
+// identical — ackSerial(WORD) + ackMsgID(WORD) + result(BYTE) — where ackSerial is the
+// platform-message serial the device is answering. It is the simulator/test primitive
+// for the command-response correlation path (CMD-03): the gateway records the
+// dispatch_serial it wrote, and the device echoes it back as ackSerial here.
+func EncodeDeviceGeneralResponse(phone string, serial, ackSerial, ackMsgID uint16, result byte) ([]byte, error) {
+	body := make([]byte, 5)
+	binary.BigEndian.PutUint16(body[0:2], ackSerial)
+	binary.BigEndian.PutUint16(body[2:4], ackMsgID)
+	body[4] = result
+	return frameReply(0x0001, phone, serial, body)
+}
+
 // EncodeRegisterResponse builds a 0x8100 register response frame. Body layout:
 // ackSerial(WORD) + result(BYTE) + authCode(string). The authCode is only
 // meaningful when result==0 (success).

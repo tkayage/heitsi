@@ -238,6 +238,30 @@ func (r *Repository) PersistRaw(ctx context.Context, tenantID uuid.UUID, raw sql
 	return rawID, err
 }
 
+// PersistRawWithCorrelation persists the raw frame AND runs the supplied correlation
+// callback in ONE tenant-scoped transaction (CMD-03). It backs the inbound device
+// 0x0001 general-response branch: the raw frame is recorded (database-first invariant)
+// and the command response correlation (resolve ackSerial→correlation_id, insert the
+// response row, flip the command to 'acknowledged') commits atomically with it. A
+// callback error rolls back BOTH the raw row and the correlation, and the device is NOT
+// ACKed (the 0x0001 branch returns the error). The callback receives the same
+// tenant-scoped qtx as the raw insert.
+func (r *Repository) PersistRawWithCorrelation(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	raw sqlc.InsertDeviceRawMessageParams,
+	correlate func(ctx context.Context, qtx *sqlc.Queries) error,
+) error {
+	raw.TenantID = toPgUUID(tenantID)
+	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
+		if _, err := qtx.InsertDeviceRawMessage(ctx, raw); err != nil {
+			return err
+		}
+		return correlate(ctx, qtx)
+	})
+}
+
 // PersistEvents writes the normalized event rows for an ALREADY-persisted raw
 // message in one tenant-scoped transaction, linking every row to the supplied
 // rawID. It backs the multi-packet completion path (WR-02): each fragment's raw

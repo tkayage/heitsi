@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,15 @@ import (
 type sessionToucher interface {
 	Touch(ctx context.Context, tenantID, deviceID uuid.UUID, seenAt time.Time) error
 }
+
+// CommandCorrelator resolves an inbound device 0x0001 general-response back to the
+// originating command and records the response (CMD-03). It runs on the tenant-scoped
+// qtx the inbound-frame persist tx supplies (so the response correlation commits
+// atomically with the raw-frame persist). command.CorrelateResponse matches this
+// signature exactly; ingest references it through this func type so the ingest package
+// does not import command (avoiding an import cycle) and the dependency stays optional —
+// a nil correlator leaves the 0x0001 branch a persist-only no-op.
+type CommandCorrelator func(ctx context.Context, qtx *sqlc.Queries, tenantID, deviceID uuid.UUID, ackSerial uint16, status *string, payload []byte) error
 
 // HandleResult reports the tenant/device identity resolved while handling a
 // frame, so the TCP layer can open a durable session exactly once (on the first
@@ -65,10 +75,11 @@ var (
 // and a bounded multi-packet Reassembler (GW-05) that buffers bit-13 fragments
 // until the full message body is assembled.
 type Service struct {
-	repo    *Repository
-	codec   *jt808.Codec
-	reasm   *Reassembler
-	session sessionToucher // optional; nil disables the per-frame session Touch
+	repo       *Repository
+	codec      *jt808.Codec
+	reasm      *Reassembler
+	session    sessionToucher    // optional; nil disables the per-frame session Touch
+	correlator CommandCorrelator // optional; nil leaves the inbound 0x0001 branch a persist-only no-op
 }
 
 // NewService builds an ingest Service over a Repository and a codec, with a
@@ -93,6 +104,16 @@ func NewServiceWithReassembler(repo *Repository, codec *jt808.Codec, reasm *Reas
 // error is reported to the caller via Handle but never suppresses the ACK.
 func (s *Service) WithSession(t sessionToucher) *Service {
 	s.session = t
+	return s
+}
+
+// WithCommandCorrelator wires the command response correlator so an inbound device
+// 0x0001 general-response resolves back to its originating command and records the
+// response (CMD-03). It returns the receiver for fluent composition. A nil correlator
+// leaves the inbound 0x0001 branch a persist-only no-op (existing ingest tests stay
+// unchanged), mirroring WithSession.
+func (s *Service) WithCommandCorrelator(c CommandCorrelator) *Service {
+	s.correlator = c
 	return s
 }
 
@@ -173,6 +194,41 @@ func (s *Service) Handle(ctx context.Context, inner, rawFrame []byte, serverTime
 		}
 		reply, err = s.codec.EncodeGeneralResponse(msg.Header.Phone, msg.Header.Serial, msg.Header.Serial, msg.Header.MessageID, ackSuccess)
 		return reply, res, err
+	case msgIDGeneralResponse:
+		// Inbound device 0x0001 terminal general-response (CMD-03 wiring). The body
+		// layout matches EncodeGeneralResponse: ackSerial(WORD) + ackMsgID(WORD) +
+		// result(BYTE). ackSerial is the platform-message serial the device is
+		// answering — i.e. the dispatch_serial the dispatcher recorded.
+		//
+		// Database-first invariant (GW-02): persist the raw frame FIRST, and run the
+		// response correlation in the SAME WithTenant tx (so the response row +
+		// status flip commit atomically with the raw persist). A device 0x0001 is a
+		// RESPONSE to the platform, so it gets NO 0x8001 ACK echoed back (reply=nil).
+		// A nil correlator (not wired) leaves this a persist-only no-op so existing
+		// ingest tests are unchanged.
+		raw := rawParams(rd, msg, rawFrame, serverTime, remoteAddr)
+		ackSerial, result, ok := parseGeneralResponseBody(msg.Body)
+		if s.correlator == nil || !ok {
+			// No correlator wired, or an unparseable/short body: persist raw only.
+			if _, err := s.repo.PersistRaw(ctx, rd.TenantID, raw); err != nil {
+				return nil, res, err
+			}
+			return nil, res, nil // a device RESPONSE is never ACKed back
+		}
+		status := generalResponseStatus(result)
+		// response_payload is a jsonb column, so carry a small structured JSON document
+		// (ack_serial + result), NOT the raw binary frame body (which is not valid UTF8/
+		// JSON and would be rejected by the jsonb codec).
+		respPayload := generalResponseJSON(ackSerial, result)
+		if err := s.repo.PersistRawWithCorrelation(ctx, rd.TenantID, raw,
+			func(ctx context.Context, qtx *sqlc.Queries) error {
+				// A serial resolving to NO dispatched command is a logged no-op inside
+				// the correlator (pgx.ErrNoRows -> nil), never an error that fails the frame.
+				return s.correlator(ctx, qtx, rd.TenantID, rd.DeviceID, ackSerial, &status, respPayload)
+			}); err != nil {
+			return nil, res, err // not committed -> do not ACK
+		}
+		return nil, res, nil // a device RESPONSE is never ACKed back
 	}
 
 	// Multi-packet (bit-13) frames: persist THIS fragment's own wire bytes raw
@@ -296,13 +352,55 @@ func (s *Service) persistParseError(ctx context.Context, inner, rawFrame []byte,
 	return cause // persisted raw, but still do NOT ACK (GW-04)
 }
 
+// parseGeneralResponseBody reads a device 0x0001 terminal general-response body:
+// ackSerial(WORD) + ackMsgID(WORD) + result(BYTE). It returns the ackSerial (the
+// platform-message serial the device is answering), the result byte, and ok=false for
+// a body too short to carry the 5-byte fixed layout (a forged/truncated frame is a
+// no-op, never a panic — V5).
+func parseGeneralResponseBody(body []byte) (ackSerial uint16, result byte, ok bool) {
+	if len(body) < 5 {
+		return 0, 0, false
+	}
+	ackSerial = uint16(body[0])<<8 | uint16(body[1])
+	result = body[4]
+	return ackSerial, result, true
+}
+
+// generalResponseJSON builds the device_command_response.response_payload jsonb body
+// for an inbound 0x0001: a small structured document carrying the answered platform
+// serial and the device's result code. The raw binary frame body is NOT stored here
+// (it lives in the persisted raw_message row); response_payload is a jsonb column and
+// must hold valid JSON.
+func generalResponseJSON(ackSerial uint16, result byte) []byte {
+	return []byte(fmt.Sprintf(`{"ack_serial":%d,"result":%d}`, ackSerial, result))
+}
+
+// generalResponseStatus maps the 0x0001 result byte to a stable response_status string
+// stored on device_command_response (0=success, 1=failure, 2=message error,
+// 3=unsupported; anything else is "unknown").
+func generalResponseStatus(result byte) string {
+	switch result {
+	case 0:
+		return "success"
+	case 1:
+		return "failure"
+	case 2:
+		return "message_error"
+	case 3:
+		return "unsupported"
+	default:
+		return "unknown"
+	}
+}
+
 const (
 	// JT/T 808 inbound message ids handled by the gateway write-path.
-	msgIDHeartbeat uint16 = 0x0002
-	msgIDRegister  uint16 = 0x0100
-	msgIDAuth      uint16 = 0x0102
-	msgIDLocation  uint16 = 0x0200
-	msgIDBatch     uint16 = 0x0704
+	msgIDHeartbeat       uint16 = 0x0002
+	msgIDRegister        uint16 = 0x0100
+	msgIDAuth            uint16 = 0x0102
+	msgIDLocation        uint16 = 0x0200
+	msgIDBatch           uint16 = 0x0704
+	msgIDGeneralResponse uint16 = 0x0001 // terminal general-response (command-response correlation, CMD-03)
 
 	// ackSuccess is the 0x8001/0x8100 result code for success.
 	ackSuccess byte = 0

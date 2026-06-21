@@ -42,8 +42,14 @@ CREATE INDEX device_command_tenant_device_dispatch_serial_idx
 GRANT SELECT, INSERT, UPDATE ON gateway.device_command          TO heitsi_app;
 GRANT SELECT, INSERT         ON gateway.device_command_response TO heitsi_app;
 GRANT SELECT                 ON gateway.devices                 TO heitsi_app;
+-- The admin command-write API (CMD-01, mounted on the admin BFF in 05-04, which
+-- connects as heitsi_app) inserts the device_command row AND its outbox_event row in
+-- ONE tx. heitsi_app therefore needs INSERT on the shared outbox table (Debezium keeps
+-- its own SELECT grant from 00009; this adds only the producer-side INSERT).
+GRANT INSERT                 ON gateway.outbox_event            TO heitsi_app;
 
 -- +goose Down
+REVOKE INSERT                 ON gateway.outbox_event            FROM heitsi_app;
 REVOKE SELECT                 ON gateway.devices                 FROM heitsi_app;
 REVOKE SELECT, INSERT         ON gateway.device_command_response FROM heitsi_app;
 REVOKE SELECT, INSERT, UPDATE ON gateway.device_command          FROM heitsi_app;

@@ -46,6 +46,7 @@ func Handler(config *HandlerConfig) http.Handler {
 	mountTrackingRoutes(r, config)
 	mountAlertRoutes(r, config)
 	mountDeviceHealthRoutes(r, config)
+	mountCommandRoutes(r, config)
 	return r
 }
 
@@ -124,6 +125,20 @@ func mountDeviceHealthRoutes(r chi.Router, config *HandlerConfig) {
 		// wiring (TEN-03), trust deferred to Phase 5.
 		r.Use(RequireRole("admin", "operator"))
 		r.Get("/devices/{id}/health", config.DeviceHealth)
+	})
+}
+
+// mountCommandRoutes wires the outbound command-write API (CMD-01) behind an
+// ADMIN-only role gate (V4/T-05-02 — only admins issue device commands). POST
+// /devices/{id}/commands persists a device_command + its outbox row in one tx; the
+// in-gateway dispatcher (CMD-02) then claims and dispatches it CDC-driven. This is a
+// WRITE to gateway.device_command (tenant_id-scoped explicitly, D-09 — no RLS on
+// gateway.*), distinct from the read-model BFF routes. Mounted on the gateway HTTP
+// server and on the admin BFF (05-04).
+func mountCommandRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		r.Use(RequireRole("admin"))
+		r.Post("/devices/{id}/commands", config.CreateCommand)
 	})
 }
 

@@ -254,3 +254,54 @@ func buildOutboxParams(
 		Payload:       envBytes,
 	}, nil
 }
+
+// BuildCommandOutboxParams assembles the InsertOutboxEventParams for an outbound
+// command (CMD-01). It mirrors buildOutboxParams but uses the server-side allow-list
+// subjectCommand ("device.command.created") and the command id as BOTH the outbox
+// aggregate_id and the envelope SourceRecordID (so the in-gateway dispatcher resolves
+// the command row from env.SourceRecordID). The subject is ALWAYS the allow-list value,
+// NEVER minted from request/command data (Pitfall: per-event subject injection,
+// threat T-05-03). occurredAt is the command's creation time.
+//
+// The eventID (== the outbox row id) is minted fresh here so the bus event and its
+// outbox row share identity, distinct from the command id (which is the aggregate). The
+// payload carries the command_type so a consumer can branch without re-reading the row.
+func BuildCommandOutboxParams(
+	tenantID, deviceID, commandID uuid.UUID,
+	vehicleID *uuid.UUID,
+	commandType string,
+	occurredAt time.Time,
+) (sqlc.InsertOutboxEventParams, error) {
+	eventID, err := uuid.NewV7()
+	if err != nil {
+		return sqlc.InsertOutboxEventParams{}, fmt.Errorf("ingest: mint command outbox event id: %w", err)
+	}
+	recordID := commandID.String()
+	payload := outboxBody(map[string]string{"command_type": commandType})
+	env := events.Envelope{
+		EventID:        eventID,
+		EventType:      subjectCommand,
+		TenantID:       tenantID,
+		DeviceID:       deviceID,
+		VehicleID:      vehicleID,
+		SourceTable:    "device_command",
+		SourceRecordID: recordID,
+		OccurredAt:     occurredAt,
+		PublishedAt:    time.Now().UTC(),
+		SchemaVersion:  outboxSchemaVersion,
+		Payload:        payload,
+	}
+	envBytes, err := json.Marshal(env)
+	if err != nil {
+		return sqlc.InsertOutboxEventParams{}, fmt.Errorf("ingest: marshal command envelope: %w", err)
+	}
+	return sqlc.InsertOutboxEventParams{
+		ID:            toPgUUID(eventID),
+		AggregateType: "device_command",
+		AggregateID:   recordID,
+		EventType:     subjectCommand,
+		Subject:       subjectCommand,
+		TenantID:      toPgUUID(tenantID),
+		Payload:       envBytes,
+	}, nil
+}
