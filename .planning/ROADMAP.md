@@ -181,7 +181,24 @@ Plans:
   3. The Notification service consumes alert.created / notification.requested, delivers email and SMS, tracks per-message delivery status, dedups on (alert_id, channel), and applies subscription volume limits
   4. Admin, Customer, and Mobile BFF APIs read from read models only (never raw gateway tables) and enforce tenant context and RBAC on every request
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 05-01-PLAN.md — Commands slice: command write API (one-tx device_command+outbox) → IN-GATEWAY dispatcher goroutine (guarded SKIP-LOCKED claim + expires_at, no double-dispatch) → registry conn write → response correlation; video skeleton (CMD-01/02/03/04) (Wave 1)
+
+**Wave 2** *(blocked on Wave 1)*
+
+- [ ] 05-02-PLAN.md — Subscription slice: migration 00016 subscription_plan catalog + tenant_subscription FORCE-RLS + Basic/Pro/Enterprise seed; qtx-scoped Check/limit shared lib; GET /entitlements thin HTTP (SUB-01/02/03/04) (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 — needs the subscription volume-limit lib)*
+
+- [ ] 05-03-PLAN.md — Notifications slice: migration 00017 notification_delivery FORCE-RLS + (alert_id,channel) dedup; pluggable Sender (LogSender default, go-mail/twilio config-gated); 5th consumer (dedup→volume→record-before-send→status) (NTF-01/02/03/04) (Wave 3)
+
+**Wave 4** *(blocked on Wave 1/2/3 — mounts command-write + entitlement + read-model routes)*
+
+- [ ] 05-04-PLAN.md — BFFs slice: pluggable Authenticator (OIDC drop-in seam, IdP deferred) wrapping the X-* seam; 3 cmd/{admin,customer,mobile}-bff binaries, read-model-only, RequireRole + WithTenant+RLS every request; two-tenant isolation proof (BFF-01/02) (Wave 4)
 
 ## Progress
 
@@ -195,4 +212,4 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 | 2. Gateway State + Sessions | 3/3 | Complete   | 2026-06-20 |
 | 3. CDC + Broker Plumbing | 2/2 | Complete   | 2026-06-21 |
 | 4. Tracking + Alerts + Device Health | 5/5 | Complete   | 2026-06-21 |
-| 5. Commands + Subscription + Notifications + BFFs | 0/TBD | Not started | - |
+| 5. Commands + Subscription + Notifications + BFFs | 0/4 | Not started | - |
