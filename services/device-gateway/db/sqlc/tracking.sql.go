@@ -48,6 +48,226 @@ func (q *Queries) AppendRoutePoint(ctx context.Context, arg AppendRoutePointPara
 	return err
 }
 
+const closeTrip = `-- name: CloseTrip :exec
+UPDATE read_model.trip
+SET ended_at = $1, distance_m = $2, status = 'closed',
+    end_lat = $3, end_lon = $4
+WHERE id = $5
+`
+
+type CloseTripParams struct {
+	EndedAt   pgtype.Timestamptz `json:"ended_at"`
+	DistanceM float64            `json:"distance_m"`
+	EndLat    *float64           `json:"end_lat"`
+	EndLon    *float64           `json:"end_lon"`
+	ID        pgtype.UUID        `json:"id"`
+}
+
+// Close the open trip on a confirmed stop: stamp ended_at, the final distance, the
+// end fix, and flip status to 'closed'.
+func (q *Queries) CloseTrip(ctx context.Context, arg CloseTripParams) error {
+	_, err := q.db.Exec(ctx, closeTrip,
+		arg.EndedAt,
+		arg.DistanceM,
+		arg.EndLat,
+		arg.EndLon,
+		arg.ID,
+	)
+	return err
+}
+
+const getVehicleLatestLocation = `-- name: GetVehicleLatestLocation :one
+SELECT tenant_id, vehicle_id, device_id, latitude, longitude, speed, heading, last_position_at, updated_at
+FROM read_model.vehicle_latest_location
+WHERE vehicle_id = $1
+`
+
+// Read API: GET /vehicles/:id/location. RLS scopes it; pgx.ErrNoRows ⇒ 404.
+func (q *Queries) GetVehicleLatestLocation(ctx context.Context, vehicleID pgtype.UUID) (ReadModelVehicleLatestLocation, error) {
+	row := q.db.QueryRow(ctx, getVehicleLatestLocation, vehicleID)
+	var i ReadModelVehicleLatestLocation
+	err := row.Scan(
+		&i.TenantID,
+		&i.VehicleID,
+		&i.DeviceID,
+		&i.Latitude,
+		&i.Longitude,
+		&i.Speed,
+		&i.Heading,
+		&i.LastPositionAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getVehicleTrackState = `-- name: GetVehicleTrackState :one
+
+SELECT tenant_id, vehicle_id, open_trip_id, distance_m, last_received_at,
+       last_lat, last_lon, stopped_since, moving, ignition_on, updated_at
+FROM read_model.vehicle_track_state
+WHERE vehicle_id = $1
+`
+
+// ===========================================================================
+// Plan 04-02: tracking state machine persistence + read APIs.
+//
+// All of these run on the consumer's / BFF's WithTenant(tenant) tx and carry NO
+// explicit `WHERE/AND tenant_id = ...` predicate — the FORCE ROW LEVEL SECURITY
+// tenant_isolation policy scopes every row (the no-tenant-filter convention).
+// tenant_id is still the FIRST insert/conflict parameter so a caller without
+// tenant context cannot compile. Every value is a bound @-param (injection-safe).
+// ===========================================================================
+// The per-vehicle running trip/stop/idle/distance state the consumer loads before
+// running State.Advance. pgx.ErrNoRows ⇒ no point seen yet (caller uses a
+// zero-value State).
+func (q *Queries) GetVehicleTrackState(ctx context.Context, vehicleID pgtype.UUID) (ReadModelVehicleTrackState, error) {
+	row := q.db.QueryRow(ctx, getVehicleTrackState, vehicleID)
+	var i ReadModelVehicleTrackState
+	err := row.Scan(
+		&i.TenantID,
+		&i.VehicleID,
+		&i.OpenTripID,
+		&i.DistanceM,
+		&i.LastReceivedAt,
+		&i.LastLat,
+		&i.LastLon,
+		&i.StoppedSince,
+		&i.Moving,
+		&i.IgnitionOn,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listRoutePointsAfter = `-- name: ListRoutePointsAfter :many
+SELECT tenant_id, received_at, id, vehicle_id, device_id, latitude, longitude, speed, heading, gps_time
+FROM read_model.route_point
+WHERE vehicle_id = $1 AND received_at > $2
+ORDER BY received_at
+LIMIT $3
+`
+
+type ListRoutePointsAfterParams struct {
+	VehicleID pgtype.UUID        `json:"vehicle_id"`
+	After     pgtype.Timestamptz `json:"after"`
+	RowLimit  int32              `json:"row_limit"`
+}
+
+// Read API: GET /vehicles/:id/route?after=<cursor>. Cursor pagination by
+// received_at (the ordering key), bounded by a limit. RLS scopes it (no tenant
+// filter); the route_point_tenant_vehicle_received_idx serves the ordering.
+func (q *Queries) ListRoutePointsAfter(ctx context.Context, arg ListRoutePointsAfterParams) ([]ReadModelRoutePoint, error) {
+	rows, err := q.db.Query(ctx, listRoutePointsAfter, arg.VehicleID, arg.After, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadModelRoutePoint
+	for rows.Next() {
+		var i ReadModelRoutePoint
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ReceivedAt,
+			&i.ID,
+			&i.VehicleID,
+			&i.DeviceID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Speed,
+			&i.Heading,
+			&i.GpsTime,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripsForVehicle = `-- name: ListTripsForVehicle :many
+SELECT tenant_id, id, vehicle_id, device_id, started_at, ended_at, distance_m, status, start_lat, start_lon, end_lat, end_lon
+FROM read_model.trip
+WHERE vehicle_id = $1
+ORDER BY started_at DESC
+LIMIT $2
+`
+
+type ListTripsForVehicleParams struct {
+	VehicleID pgtype.UUID `json:"vehicle_id"`
+	RowLimit  int32       `json:"row_limit"`
+}
+
+// Read API: GET /vehicles/:id/trips. Most-recent-first, bounded by a limit. RLS
+// scopes it; trip_tenant_vehicle_started_idx serves the ordering.
+func (q *Queries) ListTripsForVehicle(ctx context.Context, arg ListTripsForVehicleParams) ([]ReadModelTrip, error) {
+	rows, err := q.db.Query(ctx, listTripsForVehicle, arg.VehicleID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadModelTrip
+	for rows.Next() {
+		var i ReadModelTrip
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.VehicleID,
+			&i.DeviceID,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.DistanceM,
+			&i.Status,
+			&i.StartLat,
+			&i.StartLon,
+			&i.EndLat,
+			&i.EndLon,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openTrip = `-- name: OpenTrip :exec
+INSERT INTO read_model.trip
+    (tenant_id, id, vehicle_id, device_id, started_at, distance_m, status, start_lat, start_lon)
+VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8)
+`
+
+type OpenTripParams struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	ID        pgtype.UUID        `json:"id"`
+	VehicleID pgtype.UUID        `json:"vehicle_id"`
+	DeviceID  pgtype.UUID        `json:"device_id"`
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	DistanceM float64            `json:"distance_m"`
+	StartLat  *float64           `json:"start_lat"`
+	StartLon  *float64           `json:"start_lon"`
+}
+
+// Open a new trip on motion-after-stop. id is a UUIDv7 minted in the consumer;
+// started_at is the opening point's received_at; status defaults to 'open'.
+func (q *Queries) OpenTrip(ctx context.Context, arg OpenTripParams) error {
+	_, err := q.db.Exec(ctx, openTrip,
+		arg.TenantID,
+		arg.ID,
+		arg.VehicleID,
+		arg.DeviceID,
+		arg.StartedAt,
+		arg.DistanceM,
+		arg.StartLat,
+		arg.StartLon,
+	)
+	return err
+}
+
 const upsertVehicleLatestLocation = `-- name: UpsertVehicleLatestLocation :exec
 
 INSERT INTO read_model.vehicle_latest_location
@@ -96,6 +316,53 @@ func (q *Queries) UpsertVehicleLatestLocation(ctx context.Context, arg UpsertVeh
 		arg.Speed,
 		arg.Heading,
 		arg.LastPositionAt,
+	)
+	return err
+}
+
+const upsertVehicleTrackState = `-- name: UpsertVehicleTrackState :exec
+INSERT INTO read_model.vehicle_track_state
+    (tenant_id, vehicle_id, open_trip_id, distance_m, last_received_at, last_lat, last_lon, stopped_since, moving, ignition_on)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (tenant_id, vehicle_id) DO UPDATE SET
+    open_trip_id     = EXCLUDED.open_trip_id,
+    distance_m       = EXCLUDED.distance_m,
+    last_received_at = EXCLUDED.last_received_at,
+    last_lat         = EXCLUDED.last_lat,
+    last_lon         = EXCLUDED.last_lon,
+    stopped_since    = EXCLUDED.stopped_since,
+    moving           = EXCLUDED.moving,
+    ignition_on      = EXCLUDED.ignition_on,
+    updated_at       = now()
+`
+
+type UpsertVehicleTrackStateParams struct {
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	VehicleID      pgtype.UUID        `json:"vehicle_id"`
+	OpenTripID     pgtype.UUID        `json:"open_trip_id"`
+	DistanceM      float64            `json:"distance_m"`
+	LastReceivedAt pgtype.Timestamptz `json:"last_received_at"`
+	LastLat        *float64           `json:"last_lat"`
+	LastLon        *float64           `json:"last_lon"`
+	StoppedSince   pgtype.Timestamptz `json:"stopped_since"`
+	Moving         bool               `json:"moving"`
+	IgnitionOn     bool               `json:"ignition_on"`
+}
+
+// Persist the running state after each accepted point. ON CONFLICT updates the
+// running columns; updated_at is stamped now() (never device-supplied).
+func (q *Queries) UpsertVehicleTrackState(ctx context.Context, arg UpsertVehicleTrackStateParams) error {
+	_, err := q.db.Exec(ctx, upsertVehicleTrackState,
+		arg.TenantID,
+		arg.VehicleID,
+		arg.OpenTripID,
+		arg.DistanceM,
+		arg.LastReceivedAt,
+		arg.LastLat,
+		arg.LastLon,
+		arg.StoppedSince,
+		arg.Moving,
+		arg.IgnitionOn,
 	)
 	return err
 }

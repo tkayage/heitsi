@@ -260,6 +260,21 @@ type ReadModelRoutePoint struct {
 	GpsTime    pgtype.Timestamptz `json:"gps_time"`
 }
 
+type ReadModelTrip struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	ID        pgtype.UUID        `json:"id"`
+	VehicleID pgtype.UUID        `json:"vehicle_id"`
+	DeviceID  pgtype.UUID        `json:"device_id"`
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	EndedAt   pgtype.Timestamptz `json:"ended_at"`
+	DistanceM float64            `json:"distance_m"`
+	Status    string             `json:"status"`
+	StartLat  *float64           `json:"start_lat"`
+	StartLon  *float64           `json:"start_lon"`
+	EndLat    *float64           `json:"end_lat"`
+	EndLon    *float64           `json:"end_lon"`
+}
+
 type ReadModelVehicleLatestLocation struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	VehicleID      pgtype.UUID        `json:"vehicle_id"`
