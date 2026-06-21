@@ -59,10 +59,34 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-shot migration runner — NON-SECRET dev-only. Builds the gateway image and
+  # runs it with `-migrate`, which opens DATABASE_URL and applies the embedded goose
+  # up-migrations, then exits 0. Notably migration 00009 creates the least-privilege
+  # `debezium` Postgres login role and the `heitsi_outbox_pub` publication that
+  # Debezium authenticates with and binds to. This gates Debezium (below) so the CDC
+  # connector never connects before that role/publication exist. `restart: "no"`
+  # keeps it a true one-shot — compose does not relaunch the exited container.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: services/device-gateway/Dockerfile
+    image: heitsi/device-gateway:local
+    command: ["-migrate"]
+    environment:
+      # Dev-default DSN — credentials/db match the postgres service env above; host is
+      # the compose service name `postgres`; sslmode=disable since local PG has no TLS.
+      DATABASE_URL: "postgres://heitsi:heitsi_dev@postgres:5432/heitsi?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   # Debezium Server 3.5 — CDC from gateway.outbox_event → NATS JetStream. Config is
   # mounted from infrastructure/docker/debezium/application.properties (the Outbox
   # Event Router SMT + nats-jetstream sink). Waits for postgres healthy (the slot
-  # needs the DB up) and nats started (the sink target).
+  # needs the DB up), nats started (the sink target), and the one-shot `migrate`
+  # service to complete — so the dedicated `debezium` role and `heitsi_outbox_pub`
+  # publication (migration 00009) exist before the connector connects.
   debezium:
     image: quay.io/debezium/server:3.5
     depends_on:
@@ -70,6 +94,8 @@ services:
         condition: service_healthy
       nats:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     volumes:
       - ./debezium/application.properties:/debezium/config/application.properties:ro
       - heitsi_dbzdata:/debezium/data
