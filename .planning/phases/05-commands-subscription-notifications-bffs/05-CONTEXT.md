@@ -25,8 +25,14 @@ OUT of scope: real video/media streaming (deferred milestone), wiring a specific
 - Response stored and correlated to the originating command via `correlation_id`.
 - Video commands (start/stop/playback/download) are written as SKELETON rows only — no
   media/streaming path (PROJECT decision: defer video to a later milestone).
-- Dispatcher lives in a new `cmd/command-dispatcher` consumer on the same backbone
-  (same durable-pull + WithTenant pattern as Phase-4 consumers).
+- Dispatcher LOCALITY (refined by Phase-5 research — supersedes the original "separate
+  cmd/command-dispatcher" answer): only the gateway process holds the live device
+  `net.Conn` (Phase-2 `session.Registry` is process-local), so a detached dispatcher
+  cannot reach the device. For v1 (single-replica dev) the dispatcher runs as an
+  IN-GATEWAY goroutine that claims `device_command` rows (`FOR UPDATE SKIP LOCKED` +
+  `expires_at`, no double-dispatch) and writes to the device's live conn via the registry.
+  Multi-replica routing via the durable `gateway_instance_id` is the documented future path,
+  not built now. The persist→claim→dispatch semantics the user accepted are unchanged.
 
 ### Subscription Entitlements (SUB-01..04)
 - Plans carry feature entitlements (`gps_tracking`, `ai_alerts`, `notifications`, `video`,
