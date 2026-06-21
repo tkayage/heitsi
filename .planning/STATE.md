@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 02
-current_phase_name: gateway-state-sessions
-status: verifying
-stopped_at: Completed 02-03-PLAN.md (Phase 02 plans complete; ready for verification)
-last_updated: "2026-06-20T19:45:01.053Z"
-last_activity: 2026-06-20
-last_activity_desc: Phase 02 execution started
+current_phase: 03
+current_phase_name: cdc-broker-plumbing
+status: executing
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-06-21T07:37:26.592Z"
+last_activity: 2026-06-21
+last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 6
   completed_phases: 3
-  total_plans: 11
-  completed_plans: 11
+  total_plans: 13
+  completed_plans: 12
   percent: 50
 ---
 
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-20)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 02 — gateway-state-sessions
+**Current focus:** Phase 03 — cdc-broker-plumbing
 
 ## Current Position
 
-Phase: 02 (gateway-state-sessions) — EXECUTING
-Plan: 3 of 3
-Status: Phase complete — ready for verification
-Last activity: 2026-06-20 — Phase 02 execution started
+Phase: 03 (cdc-broker-plumbing) — EXECUTING
+Plan: 2 of 2
+Status: Ready to execute
+Last activity: 2026-06-21 — Phase 03 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -66,6 +66,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 02 P01 | 10min | 5 tasks | 11 files |
 | Phase 02 P02 | 5 | 4 tasks | 7 files |
 | Phase 02 P03 | 6min | 4 tasks | 10 files |
+| Phase 03 P01 | 23 | 4 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -105,6 +106,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [02-02]: idempotent set-UPDATE sweep safe to run from every replica — no SKIP LOCKED / advisory lock / leader election; pool.Close gated on sweepDone
 - [Phase 02]: [02-03]: Registry is process-local ephemeral routing cache (RWMutex); net.Conn never persisted — only gateway_instance_id is the durable cross-pod indirection (GW-07 crit 3)
 - [Phase 02]: [02-03]: GetActiveSession is tenant-scoped via WithTenant (returns a device's session), distinct from the sanctioned unscoped SweepStale* path; ErrNoRows -> found=false
+- [Phase ?]: Bare envelope body requires debezium.format.value.schemas.enable=false
+- [Phase ?]: Escape route.topic.replacement as double-dollar routedByValue so Quarkus does not eval it to null (Debezium startup NPE)
+- [Phase ?]: Go owns the HEITSI_EVENTS JetStream stream; Debezium sink create-stream=false to avoid subject-overlap
 
 ### Pending Todos
 
@@ -126,6 +130,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-06-20T19:45:01.045Z
-Stopped at: Completed 02-03-PLAN.md (Phase 02 plans complete; ready for verification)
+Last session: 2026-06-21T07:37:26.588Z
+Stopped at: Completed 03-01-PLAN.md
 Resume file: None

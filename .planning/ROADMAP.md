@@ -122,12 +122,12 @@ Plans:
   3. A durable consumer that was down for a deploy window comes back and loses no events (Limits-retention streams sized to consumer-downtime tolerance, independent durable consumers per service)
   4. snapshot.mode is chosen deliberately so a connector restart does not replay all historical telemetry as fresh events
 
-**Plans**: 2 plans
+**Plans**: 1/2 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 03-01-PLAN.md — Transactional-outbox CDC spine end-to-end: outbox+heartbeat migration, envelope/subject helper + outbox INSERT in the ingest tx, docker-compose nats+debezium, Debezium Outbox Router SMT, Go JetStream provisioner; an insert lands on the correct per-type subject with the full envelope (CDC-01/02/03) (Wave 1)
+- [x] 03-01-PLAN.md — Transactional-outbox CDC spine end-to-end: outbox+heartbeat migration, envelope/subject helper + outbox INSERT in the ingest tx, docker-compose nats+debezium, Debezium Outbox Router SMT, Go JetStream provisioner; an insert lands on the correct per-type subject with the full envelope (CDC-01/02/03) (Wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -174,6 +174,6 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 | 0. Foundations + Tenant/Partitioned Schema | 4/4 | Complete    | 2026-06-20 |
 | 1. Gateway Codec + Ingest Write-Path | 4/4 | Complete   | 2026-06-20 |
 | 2. Gateway State + Sessions | 3/3 | Complete   | 2026-06-20 |
-| 3. CDC + Broker Plumbing | 0/2 | Not started | - |
+| 3. CDC + Broker Plumbing | 1/2 | In Progress|  |
 | 4. Tracking + Alerts + Device Health | 0/TBD | Not started | - |
 | 5. Commands + Subscription + Notifications + BFFs | 0/TBD | Not started | - |
