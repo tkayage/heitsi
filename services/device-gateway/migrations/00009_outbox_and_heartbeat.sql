@@ -17,12 +17,18 @@
 --     Debezium's table.include.list.
 --
 -- Debezium DB role (least privilege, threat T-03-EP): the role that tails the WAL is
--- granted ONLY the REPLICATION attribute plus SELECT on exactly these two tables —
--- never superuser, never a broad gateway grant (00001 grants only schema USAGE; this
--- table-level grant is net-new). The dev role used here is `heitsi` (the compose
--- POSTGRES_USER, also the Debezium source user in application.properties). In a real
--- deployment a dedicated `debezium` login role should be used; the role name is
--- parameterized via the \set-free explicit name below and documented here.
+-- a DEDICATED, non-owner login role `debezium` granted ONLY the REPLICATION attribute
+-- (to open the logical-replication slot), USAGE on the gateway schema, SELECT on
+-- exactly the two captured tables, and UPDATE on debezium_heartbeat (the
+-- heartbeat.action.query UPDATEs that row every interval so the slot advances during
+-- quiet windows — Pitfall 1). It is explicitly NOSUPERUSER/NOCREATEDB/NOCREATEROLE and
+-- is NOT the table owner, so it cannot read or mutate any other gateway table. This is
+-- the real least-privilege role the threat model assumes — the connector connects as
+-- `debezium` (application.properties / docker-compose), never as the `heitsi` owner.
+--
+-- The role is created idempotently (mirrors the heitsi_app provisioning in 00001) with
+-- a NON-SECRET local-dev password; it MUST be replaced by a secret-managed credential
+-- before any non-dev deployment (threat T-03-INFO-SECRET, see IN-04).
 
 -- +goose Up
 
@@ -44,17 +50,56 @@ CREATE TABLE gateway.debezium_heartbeat (
 -- Seed the single heartbeat row the action query UPDATEs (WHERE id = 1).
 INSERT INTO gateway.debezium_heartbeat (id, last_heartbeat) VALUES (1, now());
 
--- Least-privilege Debezium grant (threat T-03-EP). The replication role needs the
--- REPLICATION attribute (to open the logical-replication slot) and SELECT on ONLY
--- the two captured tables. The dev role is `heitsi`; ALTER ROLE is idempotent.
-ALTER ROLE heitsi WITH REPLICATION;
-GRANT SELECT ON gateway.outbox_event      TO heitsi;
-GRANT SELECT ON gateway.debezium_heartbeat TO heitsi;
+-- Dedicated least-privilege Debezium role (threat T-03-EP). Created idempotently so
+-- this migration applies cleanly whether or not the role already exists (mirrors the
+-- heitsi_app block in 00001). goose needs StatementBegin/End around the dollar-quoted
+-- PL/pgSQL block (it otherwise splits on the inner semicolons).
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'debezium') THEN
+        CREATE ROLE debezium LOGIN REPLICATION PASSWORD 'debezium_dev'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    ELSE
+        -- Role pre-exists (e.g. provisioned out-of-band): ensure it can open the slot.
+        ALTER ROLE debezium WITH LOGIN REPLICATION;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+
+-- The connector needs schema USAGE + SELECT on the two captured tables, plus UPDATE on
+-- the heartbeat row (WR-05 / Pitfall 1: the heartbeat.action.query UPDATEs
+-- debezium_heartbeat — without UPDATE the slot stops advancing in quiet windows).
+GRANT USAGE ON SCHEMA gateway TO debezium;
+GRANT SELECT ON gateway.outbox_event       TO debezium;
+GRANT SELECT ON gateway.debezium_heartbeat TO debezium;
+GRANT UPDATE ON gateway.debezium_heartbeat TO debezium;
+
+-- Pre-create the pgoutput publication as the OWNER (this migration runs as `heitsi`).
+-- Only a table owner/superuser may CREATE PUBLICATION, so the non-owner `debezium` role
+-- cannot use publication.autocreate.mode=filtered — the publication must exist before
+-- the connector starts, and application.properties sets autocreate.mode=disabled to
+-- match. CREATE PUBLICATION has no IF NOT EXISTS, so guard it idempotently.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'heitsi_outbox_pub') THEN
+        CREATE PUBLICATION heitsi_outbox_pub
+            FOR TABLE gateway.outbox_event, gateway.debezium_heartbeat;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
 
 -- +goose Down
-REVOKE SELECT ON gateway.debezium_heartbeat FROM heitsi;
-REVOKE SELECT ON gateway.outbox_event       FROM heitsi;
--- Leave the REPLICATION attribute on the role on Down: it is a role-level attribute
--- that may be relied on by an active slot; dropping it could break replication mid-flight.
+DROP PUBLICATION IF EXISTS heitsi_outbox_pub;
+REVOKE UPDATE ON gateway.debezium_heartbeat FROM debezium;
+REVOKE SELECT ON gateway.debezium_heartbeat FROM debezium;
+REVOKE SELECT ON gateway.outbox_event       FROM debezium;
+REVOKE USAGE  ON SCHEMA gateway             FROM debezium;
+-- Leave the `debezium` role itself in place on Down: it is a cluster-level login role
+-- that may be relied on by an active replication slot, and DROP ROLE fails while the
+-- role still owns grants/objects elsewhere. Dropping the tables removes their grants.
 DROP TABLE IF EXISTS gateway.debezium_heartbeat;
 DROP TABLE IF EXISTS gateway.outbox_event;
