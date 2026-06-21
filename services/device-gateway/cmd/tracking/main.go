@@ -42,8 +42,13 @@ func main() {
 	pool := db.MustPool(ctx, cfg.DatabaseURL)
 	defer pool.Close()
 
-	// 4. Handler — the position effect, implementing consumer.ApplyFunc.
-	handler := tracking.NewHandler(logger)
+	// 4. Handler — the position effect, implementing consumer.ApplyFunc. The
+	//    GPS-jump ceiling / stop debounce come from env config so the tracking
+	//    state machine's thresholds are operator-tunable (plan 04-02).
+	handler := tracking.NewHandler(logger).WithThresholds(tracking.Thresholds{
+		GPSJumpMaxKmh: cfg.GPSJumpMaxKMH,
+		StopDebounce:  cfg.StopDebounce,
+	})
 
 	// 5. Consumer — durable pull on telemetry.position.created.
 	cons := consumer.New(consumer.Config{

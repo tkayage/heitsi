@@ -43,6 +43,7 @@ func Handler(config *HandlerConfig) http.Handler {
 	r.Get("/ready", config.Ready)
 
 	mountProtectedRoutes(r)
+	mountTrackingRoutes(r, config)
 	return r
 }
 
@@ -73,6 +74,22 @@ func mountProtectedRoutes(r chi.Router) {
 		r.Get("/admin/ping", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "admin-ok"})
 		})
+	})
+}
+
+// mountTrackingRoutes wires the read-only Tracking read APIs (TRK-06) behind a
+// role gate, mirroring mountProtectedRoutes. The three endpoints serve read-model
+// tables ONLY (vehicle_latest_location / route_point / trip) under WithTenant —
+// FORCE RLS scopes every read to the asserted tenant (BFF-01 / T-04-05). Mounted
+// for both the gateway HTTP server and the dedicated cmd/bff read binary.
+func mountTrackingRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		// admin and operator may read tracking; the gate proves access-control
+		// wiring (TEN-03). Trust in the role/tenant seam is deferred to Phase 5.
+		r.Use(RequireRole("admin", "operator"))
+		r.Get("/vehicles/{id}/location", config.VehicleLocation)
+		r.Get("/vehicles/{id}/route", config.RouteHistory)
+		r.Get("/vehicles/{id}/trips", config.VehicleTrips)
 	})
 }
 
