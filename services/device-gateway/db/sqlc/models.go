@@ -81,6 +81,7 @@ type GatewayDeviceCommand struct {
 	CorrelationID  pgtype.UUID        `json:"correlation_id"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	DispatchSerial *int32             `json:"dispatch_serial"`
 }
 
 type GatewayDeviceCommandResponse struct {
