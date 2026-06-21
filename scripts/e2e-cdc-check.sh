@@ -112,9 +112,9 @@ SQL
 log "waiting up to 30s for the message on '${SUBJECT}'"
 for _ in $(seq 1 30); do
   docker logs heitsi_e2e_natssub >"${CAPTURE_FILE}" 2>&1 || true
-  if grep -q "${SUBJECT}" "${CAPTURE_FILE}" && grep -q "${EVENT_ID}" "${CAPTURE_FILE}"; then
+  if grep -qF "${SUBJECT}" "${CAPTURE_FILE}" && grep -qF "${EVENT_ID}" "${CAPTURE_FILE}"; then
     log "captured message:"
-    grep -A3 "${SUBJECT}" "${CAPTURE_FILE}" | sed 's/^/    /'
+    grep -F -A3 "${SUBJECT}" "${CAPTURE_FILE}" | sed 's/^/    /'
     log "PASS — outbox row landed on ${SUBJECT} with event_id ${EVENT_ID}"
     log "(record the OBSERVED body shape — bare envelope vs Debezium-wrapped — in"
     log " infrastructure/docker/debezium/application.properties Wave-0 header + SUMMARY)"

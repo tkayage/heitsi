@@ -166,7 +166,7 @@ log "Check 3: restarting debezium under snapshot.mode=no_data; asserting NO hist
 "${COMPOSE[@]}" start debezium >/dev/null
 sleep 20
 docker logs heitsi_wal_natssub >/tmp/heitsi_wal_sub.log 2>&1 || true
-REPLAY_COUNT="$(grep -c "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null || echo 0)"
+REPLAY_COUNT="$(grep -cF "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null || echo 0)"
 log "  events seen on telemetry.> across the restart: ${REPLAY_COUNT}"
 # A handful of genuinely-new events is fine; a flood of historical rows is not.
 if [[ "${REPLAY_COUNT}" -gt 50 ]]; then
