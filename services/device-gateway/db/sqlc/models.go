@@ -274,6 +274,18 @@ type ReadModelDeviceHealth struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ReadModelNotificationDelivery struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	ID        pgtype.UUID        `json:"id"`
+	AlertID   pgtype.UUID        `json:"alert_id"`
+	Channel   string             `json:"channel"`
+	Recipient *string            `json:"recipient"`
+	Status    string             `json:"status"`
+	SentAt    pgtype.Timestamptz `json:"sent_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ReadModelNotificationRequest struct {
 	TenantID    pgtype.UUID        `json:"tenant_id"`
 	ID          pgtype.UUID        `json:"id"`
