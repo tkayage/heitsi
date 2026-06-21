@@ -233,6 +233,13 @@ type GatewayVehicle struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type PgReplicationSlot struct {
+	SlotName   *string     `json:"slot_name"`
+	Active     *bool       `json:"active"`
+	WalStatus  *string     `json:"wal_status"`
+	RestartLsn interface{} `json:"restart_lsn"`
+}
+
 type ReadModelVehicleLatestLocation struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	VehicleID      pgtype.UUID        `json:"vehicle_id"`

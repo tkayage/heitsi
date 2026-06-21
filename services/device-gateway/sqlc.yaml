@@ -8,7 +8,13 @@
 version: "2"
 sql:
   - engine: "postgresql"
-    schema: "migrations"
+    # migrations is the authoritative gateway DDL; sqlc-catalog-stubs declares
+    # Postgres system catalog views (pg_replication_slots) so sqlc can type-check
+    # the CDC-04 slot-monitor probe — it is NOT applied by goose (see that file's
+    # header). Stubs are listed second.
+    schema:
+      - "migrations"
+      - "sqlc-catalog-stubs"
     queries: "queries"
     gen:
       go:

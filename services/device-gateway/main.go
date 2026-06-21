@@ -109,6 +109,15 @@ func main() {
 	// restart inside the window fires no false offline. Started below under the
 	// shared shutdownCtx.
 	sweeper := session.NewSweeper(sessionRepo, logger, cfg.SweepInterval, cfg.HeartbeatTimeout)
+	// CDC-04 WAL-safety slot monitor (plan 03-02): a tenant-UNSCOPED ticker that
+	// probes pg_replication_slots for the Debezium outbox slot and emits a
+	// first-class structured-log alert when the slot is inactive (connector down)
+	// or its WAL goes unreserved/lost (approaching/over max_slot_wal_keep_size — the
+	// slot drops rather than filling the disk). Like the sweeper it does nothing at
+	// construction/boot and runs directly on the pool (the slot is cluster-global,
+	// not tenant data). A CDC-disabled local run with no slot logs at debug and
+	// continues — it never crashes. Started below under the shared shutdownCtx.
+	slotMonitor := broker.NewMonitor(pool, logger, cfg.SlotName, cfg.MonitorInterval)
 	ingestSvc := ingest.NewService(ingest.NewRepository(pool), codec).WithSession(sessionSvc)
 	// Per-pod ephemeral routing cache (GW-07 crit 3): device_id → live net.Conn,
 	// bound on the first resolvable frame and unbound on disconnect. It holds the
@@ -173,6 +182,16 @@ func main() {
 		sweeper.Run(shutdownCtx)
 	}()
 
+	// Slot monitor runs under the SAME shutdownCtx; Run returns on cancellation.
+	// monitorDone gates the deferred pool.Close so a probe SELECT mid-flight at
+	// shutdown is not aborted under it (mirrors sweepDone). The probe is read-only,
+	// so this is belt-and-braces; the ticker does no boot-time work.
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		slotMonitor.Run(shutdownCtx)
+	}()
+
 	select {
 	case err := <-serveErr:
 		// A listener exited on its own (not via shutdown): if it is a real error,
@@ -210,6 +229,14 @@ func main() {
 			logger.Info("sweeper stopped")
 		case <-drainCtx.Done():
 			logger.Warn("sweeper stop deadline exceeded; proceeding to shutdown")
+		}
+		// Wait for the slot monitor to stop before the deferred pool.Close, so a
+		// probe SELECT mid-flight at shutdown is not aborted under it.
+		select {
+		case <-monitorDone:
+			logger.Info("slot monitor stopped")
+		case <-drainCtx.Done():
+			logger.Warn("slot monitor stop deadline exceeded; proceeding to shutdown")
 		}
 		logger.Info("device-gateway stopped cleanly")
 	}

@@ -32,6 +32,14 @@ type Config struct {
 	// Defaults to os.Hostname() when empty — K8s sets HOSTNAME to the pod name
 	// (Assumption A1).
 	GatewayInstanceID string `env:"GATEWAY_INSTANCE_ID"`
+
+	// SlotName is the Postgres replication slot the CDC-04 slot monitor (plan 03-02)
+	// probes via pg_replication_slots. It MUST match Debezium's
+	// debezium.source.slot.name (infrastructure/docker/debezium/application.properties).
+	SlotName string `env:"SLOT_NAME" envDefault:"heitsi_outbox_slot"`
+	// MonitorInterval is how often the slot monitor probes the slot's health and
+	// emits an alert if it is inactive or its WAL is unreserved/lost.
+	MonitorInterval time.Duration `env:"MONITOR_INTERVAL" envDefault:"30s"`
 }
 
 // tcpReadDeadline mirrors tcp.readDeadline (180s); HeartbeatTimeout must be at
