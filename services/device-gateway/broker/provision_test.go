@@ -63,13 +63,24 @@ func TestProvisionIdempotent(t *testing.T) {
 	// Second provision is a no-op convergence — MUST NOT error (idempotency).
 	require.NoError(t, p.EnsureStream(ctx))
 
-	// The stream exists with the expected subjects.
+	// The business stream exists with the expected subjects.
 	st, err := js.Stream(ctx, streamName)
 	require.NoError(t, err)
 	info, err := st.Info(ctx)
 	require.NoError(t, err)
 	require.ElementsMatch(t, streamSubjects, info.Config.Subjects)
 	require.Equal(t, jetstream.LimitsPolicy, info.Config.Retention)
+
+	// The CDC control stream exists capturing Debezium's internal heartbeat subject
+	// (debug debezium-heartbeat-503: without it the sink 503s on the first
+	// heartbeat tick). The business stream must NOT capture control traffic.
+	ctl, err := js.Stream(ctx, controlStreamName)
+	require.NoError(t, err)
+	ctlInfo, err := ctl.Info(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, controlStreamSubjects, ctlInfo.Config.Subjects)
+	require.NotContains(t, info.Config.Subjects, "__debezium-heartbeat.>",
+		"business stream must not capture CDC control traffic")
 }
 
 // TestProvisionConnectError asserts Provision surfaces a connect error (no panic)
