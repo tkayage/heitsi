@@ -29,7 +29,35 @@ type HandlerConfig struct {
 	// Pool is the pgxpool the /ready probe pings (OBS-01) and domain repositories
 	// will share. It may be nil for handlers that never touch the DB (e.g. /health).
 	Pool *pgxpool.Pool
+	// RouteSet selects which route subset Handler mounts (BFF-01). Each BFF binary
+	// passes its own value so the three cmd/{admin,customer,mobile}-bff processes
+	// share THIS api read-model package yet expose only their slice — admin alone
+	// mounts the command-write route; customer/mobile 404 it. The empty value is
+	// RouteSetGateway, so the existing gateway HTTP server keeps today's full set
+	// with no change.
+	RouteSet RouteSet
 }
+
+// RouteSet names a per-binary route subset Handler mounts (BFF-01). It is the
+// declarative selector that lets the three BFFs share the api package while each
+// exposing only its surface, and keeps the gateway's full set unchanged (the
+// zero value RouteSetGateway).
+type RouteSet string
+
+const (
+	// RouteSetGateway is the device-gateway's full route set (the zero value, so an
+	// unset RouteSet preserves the gateway HTTP server exactly).
+	RouteSetGateway RouteSet = ""
+	// RouteSetAdmin is the admin BFF: manage + the admin-only command-write route +
+	// entitlement/subscription views (the ONLY set exposing POST /devices/{id}/commands).
+	RouteSetAdmin RouteSet = "admin"
+	// RouteSetCustomer is the customer BFF: their fleet's tracking/alerts/health +
+	// entitlement views, read-only (no command-write).
+	RouteSetCustomer RouteSet = "customer"
+	// RouteSetMobile is the mobile BFF: a minimal read-only subset (live location +
+	// alert feed). No command-write.
+	RouteSetMobile RouteSet = "mobile"
+)
 
 // Handler builds the device-gateway HTTP handler: a Chi router with the health
 // and ready routes mounted (OBS-01). The global middleware chain (correlation-ID
@@ -39,16 +67,74 @@ func Handler(config *HandlerConfig) http.Handler {
 	r := chi.NewRouter()
 	mountGlobalMiddleware(r, config)
 
+	// health/ready are mounted for EVERY set (OBS-01) — gateway and all BFFs.
 	r.Get("/health", config.Health)
 	r.Get("/ready", config.Ready)
 
+	// Handler switches on config.RouteSet so each binary mounts ONLY its subset
+	// (BFF-01). The gateway (zero value RouteSetGateway) keeps today's full set
+	// unchanged; each BFF mounts a read-model-only slice — admin alone gets the
+	// command-write route.
+	switch config.RouteSet {
+	case RouteSetAdmin:
+		mountAdminRoutes(r, config)
+	case RouteSetCustomer:
+		mountCustomerRoutes(r, config)
+	case RouteSetMobile:
+		mountMobileRoutes(r, config)
+	default: // RouteSetGateway — the device-gateway's existing full set.
+		mountProtectedRoutes(r)
+		mountTrackingRoutes(r, config)
+		mountAlertRoutes(r, config)
+		mountDeviceHealthRoutes(r, config)
+		mountCommandRoutes(r, config)
+		mountSubscriptionRoutes(r, config)
+	}
+	return r
+}
+
+// mountAdminRoutes wires the admin BFF surface (BFF-01): the manage probe, the
+// ADMIN-only command-write route (POST /devices/{id}/commands — 05-01), the
+// entitlement view (GET /entitlements — 05-02), plus the fleet read models
+// (tracking/alerts/device-health). admin is the ONLY route set that exposes the
+// command-write route; customer and mobile MUST 404 it (proven by TestRouteSetMounts).
+// Every group is RequireRole-gated and every read goes through WithTenant + FORCE
+// RLS via the reused read-model handlers — no gateway.* reads beyond the existing
+// admin-only command WRITE (gateway.device_command, tenant-scoped, D-09).
+func mountAdminRoutes(r chi.Router, config *HandlerConfig) {
 	mountProtectedRoutes(r)
 	mountTrackingRoutes(r, config)
 	mountAlertRoutes(r, config)
 	mountDeviceHealthRoutes(r, config)
-	mountCommandRoutes(r, config)
 	mountSubscriptionRoutes(r, config)
-	return r
+	mountCommandRoutes(r, config) // admin-only command WRITE — admin set ONLY.
+}
+
+// mountCustomerRoutes wires the customer BFF surface (BFF-01): their fleet's
+// tracking, alerts, device-health, and entitlement views — read models ONLY,
+// read-only (no command-write). Each group is RequireRole("admin","operator")
+// and reads under WithTenant + FORCE RLS via the reused read-model handlers.
+func mountCustomerRoutes(r chi.Router, config *HandlerConfig) {
+	mountTrackingRoutes(r, config)
+	mountAlertRoutes(r, config)
+	mountDeviceHealthRoutes(r, config)
+	mountSubscriptionRoutes(r, config)
+}
+
+// mountMobileRoutes wires the mobile BFF surface (BFF-01): the minimal read-only
+// subset — live location (GET /vehicles/{id}/location) + the alert feed
+// (GET /alerts). It mounts a tight RequireRole group rather than the full
+// tracking/alert groups so the mobile binary exposes only these two read-model
+// endpoints (no route/trips, no command-write). Both reads go through WithTenant
+// + FORCE RLS via the reused read-model handlers.
+func mountMobileRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		// admin and operator may read on mobile; the gate proves access-control
+		// wiring (TEN-03), trust deferred to the Authenticator seam (05-04).
+		r.Use(RequireRole("admin", "operator"))
+		r.Get("/vehicles/{id}/location", config.VehicleLocation)
+		r.Get("/alerts", config.ListAlerts)
+	})
 }
 
 // healthRouter builds a minimal Chi router exposing only /health and /ready.
