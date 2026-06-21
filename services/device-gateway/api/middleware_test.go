@@ -63,7 +63,7 @@ func TestTenantContext(t *testing.T) {
 		})
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set(tenantHeader, wantTenant.String())
-		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+		TenantContext(HeaderAuthenticator{})(next).ServeHTTP(httptest.NewRecorder(), req)
 
 		if !gotOK {
 			t.Fatal("expected tenant context to be present")
@@ -79,7 +79,7 @@ func TestTenantContext(t *testing.T) {
 			_, gotOK = TenantFromContext(r.Context())
 		})
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+		TenantContext(HeaderAuthenticator{})(next).ServeHTTP(httptest.NewRecorder(), req)
 
 		if gotOK {
 			t.Fatal("expected no tenant context when header absent")
@@ -93,13 +93,96 @@ func TestTenantContext(t *testing.T) {
 			gotRole, gotOK = RoleFromContext(r.Context())
 		})
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(tenantHeader, uuid.Must(uuid.NewV7()).String())
 		req.Header.Set(roleHeader, "admin")
-		TenantContext(next).ServeHTTP(httptest.NewRecorder(), req)
+		TenantContext(HeaderAuthenticator{})(next).ServeHTTP(httptest.NewRecorder(), req)
 
 		if !gotOK || gotRole != "admin" {
 			t.Fatalf("role from context: got %q (ok=%v), want admin", gotRole, gotOK)
 		}
 	})
+}
+
+// TestHeaderAuthenticator proves the Authenticator seam (BFF-02): HeaderAuthenticator
+// resolves (tenantID, role, true) from well-formed X-Tenant-ID/X-Role headers and
+// reports ok=false for an absent or malformed tenant header — yielding no tenant
+// context downstream, exactly as the pre-refactor inline header read did.
+func TestHeaderAuthenticator(t *testing.T) {
+	auth := HeaderAuthenticator{}
+	wantTenant := uuid.Must(uuid.NewV7())
+
+	t.Run("valid headers resolve", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(tenantHeader, wantTenant.String())
+		req.Header.Set(roleHeader, "admin")
+		id, role, ok := auth.Authenticate(req)
+		if !ok {
+			t.Fatal("expected ok=true for valid headers")
+		}
+		if id != wantTenant {
+			t.Fatalf("tenant id: got %s, want %s", id, wantTenant)
+		}
+		if role != "admin" {
+			t.Fatalf("role: got %q, want admin", role)
+		}
+	})
+
+	t.Run("absent tenant header yields ok=false", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(roleHeader, "admin")
+		if _, _, ok := auth.Authenticate(req); ok {
+			t.Fatal("expected ok=false when X-Tenant-ID absent")
+		}
+	})
+
+	t.Run("malformed tenant header yields ok=false", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(tenantHeader, "not-a-uuid")
+		if _, _, ok := auth.Authenticate(req); ok {
+			t.Fatal("expected ok=false when X-Tenant-ID is malformed")
+		}
+	})
+}
+
+// TestTenantContextViaAuthenticator proves the refactor wiring: TenantContext(auth)
+// populates the SAME context keys TenantFromContext/RoleFromContext read, using a
+// stub Authenticator (not the header path) — confirming the middleware delegates to
+// the interface rather than reading headers inline. A future OIDCAuthenticator slots
+// in here unchanged.
+func TestTenantContextViaAuthenticator(t *testing.T) {
+	wantTenant := uuid.Must(uuid.NewV7())
+	auth := stubAuthenticator{tenantID: wantTenant, role: "operator", ok: true}
+
+	var gotID uuid.UUID
+	var gotRole string
+	var gotTenantOK, gotRoleOK bool
+	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		gotID, gotTenantOK = TenantFromContext(r.Context())
+		gotRole, gotRoleOK = RoleFromContext(r.Context())
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	TenantContext(auth)(next).ServeHTTP(httptest.NewRecorder(), req)
+
+	if !gotTenantOK || gotID != wantTenant {
+		t.Fatalf("tenant from context: got %s (ok=%v), want %s", gotID, gotTenantOK, wantTenant)
+	}
+	if !gotRoleOK || gotRole != "operator" {
+		t.Fatalf("role from context: got %q (ok=%v), want operator", gotRole, gotRoleOK)
+	}
+}
+
+// stubAuthenticator is a test Authenticator that returns fixed values without
+// touching request headers, proving TenantContext delegates to the interface
+// (the OIDCAuthenticator drop-in contract).
+type stubAuthenticator struct {
+	tenantID uuid.UUID
+	role     string
+	ok       bool
+}
+
+func (s stubAuthenticator) Authenticate(*http.Request) (uuid.UUID, string, bool) {
+	return s.tenantID, s.role, s.ok
 }
 
 // TestCorrelationHeader proves OBS-02 end-to-end through the full Handler: a
@@ -153,6 +236,11 @@ func TestRequireRoleThroughRouter(t *testing.T) {
 
 	t.Run("admin role passes", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/ping", nil)
+		// The role seam is now tenant-scoped: HeaderAuthenticator resolves a role
+		// only alongside a valid tenant (a role without a tenant is meaningless —
+		// RequireRole's own doc). Set both X-* headers so the admin identity is
+		// well-formed, as a real caller always carries both.
+		req.Header.Set(tenantHeader, uuid.Must(uuid.NewV7()).String())
 		req.Header.Set(roleHeader, "admin")
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)

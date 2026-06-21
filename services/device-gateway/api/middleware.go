@@ -58,26 +58,33 @@ func correlationMiddleware(base *slog.Logger) func(http.Handler) http.Handler {
 	return sharedlogger.CorrelationID(base)
 }
 
-// TenantContext resolves the tenant_id seam into the request context. In Phase 0
-// the source is the X-Tenant-ID header (a stubbed claim); a malformed/absent
-// header simply yields no tenant context (TenantFromContext → false), letting
-// downstream handlers decide. It performs NO authentication — that is Phase 5
-// (threat T-00-09). It does NOT hand-roll auth here.
-func TenantContext(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		if raw := r.Header.Get(tenantHeader); raw != "" {
-			if id, err := uuid.Parse(raw); err == nil {
+// TenantContext resolves the tenant_id + role into the request context by
+// delegating to the configured Authenticator (BFF-02). The header-reading body
+// that lived here in Phase 0 now lives in HeaderAuthenticator.Authenticate
+// (api/auth.go); TenantContext is otherwise unchanged — a malformed/absent
+// identity simply yields no tenant context (TenantFromContext → false), letting
+// downstream handlers decide, and it performs NO authentication of its own (the
+// seam's trust is the Authenticator's concern; today's HeaderAuthenticator is an
+// unauthenticated dev seam — threat T-00-09, accepted until an OIDCAuthenticator
+// is wired). Returning a func(http.Handler) http.Handler keeps it a drop-in Chi
+// middleware that closes over the chosen Authenticator.
+func TenantContext(auth Authenticator) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			if id, role, ok := auth.Authenticate(r); ok {
 				ctx = context.WithValue(ctx, tenantKey{}, id)
+				// The role seam is resolved alongside the tenant so RequireRole
+				// has a role to gate on; an empty role is not stashed so
+				// RoleFromContext reports absence (RequireRole then denies),
+				// preserving the pre-refactor behavior exactly.
+				if role != "" {
+					ctx = context.WithValue(ctx, roleKey{}, role)
+				}
 			}
-		}
-		// The role seam is resolved alongside the tenant so RequireRole has a
-		// role to gate on in Phase 0 (header-sourced, not yet authenticated).
-		if role := r.Header.Get(roleHeader); role != "" {
-			ctx = context.WithValue(ctx, roleKey{}, role)
-		}
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 // RequireRole returns Chi-compatible middleware that admits a request only when

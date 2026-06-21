@@ -66,7 +66,11 @@ func healthRouter(config *HandlerConfig) http.Handler {
 // 0 wires correlation-ID (OBS-02) first, then tenant-context; see api/middleware.go.
 func mountGlobalMiddleware(r chi.Router, config *HandlerConfig) {
 	r.Use(correlationMiddleware(config.Logger))
-	r.Use(TenantContext)
+	// TenantContext now delegates identity resolution to an Authenticator
+	// (BFF-02). Phase 0/5 wires the HeaderAuthenticator (the X-Tenant-ID/X-Role
+	// dev seam); a real OIDCAuthenticator drops in here later with no other
+	// change. The seam stays UNAUTHENTICATED (T-00-09) until an IdP is wired.
+	r.Use(TenantContext(HeaderAuthenticator{}))
 }
 
 // mountProtectedRoutes wires the role-gated route group. It establishes the
