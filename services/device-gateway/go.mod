@@ -7,9 +7,16 @@ require (
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/testcontainers/testcontainers-go v0.43.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.43.0
+	github.com/twilio/twilio-go v1.30.9
+	github.com/wneessen/go-mail v0.7.3
 )
 
-require github.com/testcontainers/testcontainers-go/modules/nats v0.43.0 // indirect
+require (
+	github.com/golang-jwt/jwt/v5 v5.2.2 // indirect
+	github.com/golang/mock v1.6.0 // indirect
+	github.com/pkg/errors v0.9.1 // indirect
+	github.com/testcontainers/testcontainers-go/modules/nats v0.43.0 // indirect
+)
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
