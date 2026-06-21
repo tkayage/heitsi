@@ -47,20 +47,19 @@ services:
   # the one-shot `provision-stream` service below creates it (the gateway isn't run here).
   nats:
     image: nats:2.11
-    # -m 8222 enables the HTTP monitoring endpoint so /healthz responds; the healthcheck
-    # below probes it to confirm JetStream is actually serving before dependents start.
+    # -m 8222 enables the HTTP monitoring endpoint (/healthz) for observability and
+    # manual probing. NOTE: the nats:2.11 image is distroless — it ships only the static
+    # nats-server binary, with no shell, wget, nc, or curl. A container-internal
+    # healthcheck (CMD/CMD-SHELL) therefore cannot run, so we deliberately do NOT define
+    # one here. Real readiness is gated downstream instead: the `provision-stream`
+    # service (nats-box, which DOES have a shell + nats CLI) polls until NATS accepts
+    # connections before creating the stream, and Debezium gates on that completing.
     command: ["-js", "-sd", "/data", "-m", "8222"]
     ports:
       - "4222:4222"
+      - "8222:8222"
     volumes:
       - heitsi_natsdata:/data
-    healthcheck:
-      # Monitoring is enabled on 8222 (-m), so /healthz is the real readiness signal;
-      # the nc client-port fallback remains as a belt-and-suspenders check.
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8222/healthz || nc -z 127.0.0.1 4222 || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
 
   # One-shot migration runner — NON-SECRET dev-only. Builds the gateway image and
   # runs it with `-migrate`, which opens DATABASE_URL and applies the embedded goose
@@ -96,39 +95,53 @@ services:
   # create the stream before Debezium publishes. The stream config below is kept
   # byte-for-byte identical to broker/provision.go and e2e-cdc-check.sh — keep it so.
   #
-  # `nats stream add` exits non-zero if the stream already exists, so `|| true` makes
-  # the container exit 0 on re-run (same "already exists is ok" tolerance as the e2e
-  # script). `restart: "no"` makes it a true one-shot, matching the `migrate` service.
+  # Because nats has no runnable healthcheck (distroless image, see above), this service
+  # owns the real JetStream-readiness gate: it polls `nats stream ls` until the JetStream
+  # subsystem answers (exit 0, even with no streams yet), THEN creates the stream. We use
+  # `stream ls` rather than `server ping` because the latter queries the $SYS account,
+  # which this dev server does not configure (it would 503 forever); `stream ls` needs no
+  # system account and proves exactly what we need — JetStream is serving. This ordering
+  # matters — `nats stream add` exits non-zero both when the stream already exists AND
+  # when JetStream is unreachable, so the `|| true` "already exists is ok" tolerance could
+  # otherwise mask a not-ready failure and leave NO stream behind (re-introducing the
+  # 503). Polling first guarantees `|| true` only ever swallows a genuine already-exists.
+  # `restart: "no"` makes it a true one-shot, matching the `migrate` service.
   provision-stream:
     image: natsio/nats-box:latest
     command:
       - sh
       - -c
       - >-
+        echo 'waiting for NATS JetStream to be ready...';
+        until nats --server nats://nats:4222 stream ls >/dev/null 2>&1; do sleep 1; done;
+        echo 'JetStream ready; provisioning HEITSI_EVENTS';
         nats --server nats://nats:4222 stream add HEITSI_EVENTS
         --subjects 'telemetry.>' --subjects 'device.>'
         --storage file --retention limits --max-age 7d --max-bytes 1GB
         --discard old --dupe-window 2m --replicas 1 --defaults || true
     depends_on:
       nats:
-        condition: service_healthy
+        condition: service_started
     restart: "no"
 
   # Debezium Server 3.5 — CDC from gateway.outbox_event → NATS JetStream. Config is
   # mounted from infrastructure/docker/debezium/application.properties (the Outbox
   # Event Router SMT + nats-jetstream sink). Waits for postgres healthy (the slot
-  # needs the DB up), nats healthy (the sink target — JetStream confirmed serving), the
-  # one-shot `migrate` service to complete (so the dedicated `debezium` role and
-  # `heitsi_outbox_pub` publication from migration 00009 exist before the connector
-  # connects), and the one-shot `provision-stream` service to complete (so HEITSI_EVENTS
-  # exists before the first publish — else JetStream returns 503 No Responders).
+  # needs the DB up), nats started (the sink target — real readiness is proven
+  # transitively by provision-stream completing, since nats has no runnable
+  # healthcheck), the one-shot `migrate` service to complete (so the dedicated
+  # `debezium` role and `heitsi_outbox_pub` publication from migration 00009 exist
+  # before the connector connects), and the one-shot `provision-stream` service to
+  # complete (so HEITSI_EVENTS exists before the first publish — else JetStream
+  # returns 503 No Responders; provision-stream only completes after NATS was reachable
+  # AND the stream was created, so this gate also proves NATS is serving).
   debezium:
     image: quay.io/debezium/server:3.5
     depends_on:
       postgres:
         condition: service_healthy
       nats:
-        condition: service_healthy
+        condition: service_started
       migrate:
         condition: service_completed_successfully
       provision-stream:
