@@ -45,6 +45,7 @@ func Handler(config *HandlerConfig) http.Handler {
 	mountProtectedRoutes(r)
 	mountTrackingRoutes(r, config)
 	mountAlertRoutes(r, config)
+	mountDeviceHealthRoutes(r, config)
 	return r
 }
 
@@ -107,6 +108,22 @@ func mountAlertRoutes(r chi.Router, config *HandlerConfig) {
 		r.Use(RequireRole("admin", "operator"))
 		r.Get("/alerts", config.ListAlerts)
 		r.Post("/alerts/{id}/ack", config.AcknowledgeAlert)
+	})
+}
+
+// mountDeviceHealthRoutes wires the Device-Health read API (DH-02) behind a role gate,
+// mirroring mountTrackingRoutes. GET /devices/{id}/health serves the latest per-device
+// snapshot from read_model.device_health ONLY (BFF-01) under WithTenant — FORCE RLS
+// scopes every read to the asserted tenant (a cross-tenant device id → 404). The route
+// path /devices/{id}/health is distinct from the service liveness /health, and the
+// handler method is DeviceHealth (not Health) so there is no collision. Served by cmd/bff
+// (read-model only; no gateway-table access).
+func mountDeviceHealthRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		// admin and operator may read device health; the gate proves the access-control
+		// wiring (TEN-03), trust deferred to Phase 5.
+		r.Use(RequireRole("admin", "operator"))
+		r.Get("/devices/{id}/health", config.DeviceHealth)
 	})
 }
 
