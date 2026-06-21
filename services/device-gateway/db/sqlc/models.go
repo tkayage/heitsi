@@ -255,6 +255,24 @@ type ReadModelAlert struct {
 	Detail         []byte             `json:"detail"`
 }
 
+type ReadModelDeviceHealth struct {
+	TenantID             pgtype.UUID        `json:"tenant_id"`
+	DeviceID             pgtype.UUID        `json:"device_id"`
+	VehicleID            pgtype.UUID        `json:"vehicle_id"`
+	Online               bool               `json:"online"`
+	GpsStatus            *string            `json:"gps_status"`
+	NetworkStatus        *string            `json:"network_status"`
+	NetworkType          *string            `json:"network_type"`
+	RecordingStatus      *string            `json:"recording_status"`
+	StorageStatus        *string            `json:"storage_status"`
+	StorageCapacity      *int64             `json:"storage_capacity"`
+	StorageAvailable     *int64             `json:"storage_available"`
+	FirmwareVersion      *string            `json:"firmware_version"`
+	BatteryOrPowerStatus *string            `json:"battery_or_power_status"`
+	LastStatusAt         pgtype.Timestamptz `json:"last_status_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ReadModelNotificationRequest struct {
 	TenantID    pgtype.UUID        `json:"tenant_id"`
 	ID          pgtype.UUID        `json:"id"`
