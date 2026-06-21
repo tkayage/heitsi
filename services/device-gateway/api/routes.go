@@ -47,6 +47,7 @@ func Handler(config *HandlerConfig) http.Handler {
 	mountAlertRoutes(r, config)
 	mountDeviceHealthRoutes(r, config)
 	mountCommandRoutes(r, config)
+	mountSubscriptionRoutes(r, config)
 	return r
 }
 
@@ -139,6 +140,22 @@ func mountCommandRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
 		r.Use(RequireRole("admin"))
 		r.Post("/devices/{id}/commands", config.CreateCommand)
+	})
+}
+
+// mountSubscriptionRoutes wires the read-only entitlement-check API (SUB-04) behind a
+// role gate, mirroring mountAlertRoutes. GET /entitlements returns the caller tenant's
+// resolved feature entitlements + limits from read_model.tenant_subscription JOIN
+// subscription_plan ONLY (BFF-01 — never the gateway write-path) under WithTenant —
+// FORCE RLS scopes the read to the asserted tenant (T-05-07). This is the thin HTTP
+// wrapper of the subscription shared lib (consumed in-module by Notifications 05-03 and
+// the BFFs 05-04). Served by cmd/bff (read-model only; no gateway-table access).
+func mountSubscriptionRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		// admin and operator may read entitlements; the gate proves the access-control
+		// wiring (TEN-03), trust deferred to the pluggable Authenticator (05-04).
+		r.Use(RequireRole("admin", "operator"))
+		r.Get("/entitlements", config.Entitlements)
 	})
 }
 
