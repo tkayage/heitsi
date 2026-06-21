@@ -240,6 +240,31 @@ type PgReplicationSlot struct {
 	RestartLsn interface{} `json:"restart_lsn"`
 }
 
+type ReadModelAlert struct {
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	ID             pgtype.UUID        `json:"id"`
+	VehicleID      pgtype.UUID        `json:"vehicle_id"`
+	DeviceID       pgtype.UUID        `json:"device_id"`
+	AlertSource    string             `json:"alert_source"`
+	AlertType      string             `json:"alert_type"`
+	Severity       string             `json:"severity"`
+	Status         string             `json:"status"`
+	OpenedAt       pgtype.Timestamptz `json:"opened_at"`
+	AcknowledgedAt pgtype.Timestamptz `json:"acknowledged_at"`
+	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
+	Detail         []byte             `json:"detail"`
+}
+
+type ReadModelNotificationRequest struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	ID          pgtype.UUID        `json:"id"`
+	AlertID     pgtype.UUID        `json:"alert_id"`
+	Channel     string             `json:"channel"`
+	Severity    string             `json:"severity"`
+	Status      string             `json:"status"`
+	RequestedAt pgtype.Timestamptz `json:"requested_at"`
+}
+
 type ReadModelProcessedEvent struct {
 	TenantID    pgtype.UUID        `json:"tenant_id"`
 	EventID     pgtype.UUID        `json:"event_id"`
