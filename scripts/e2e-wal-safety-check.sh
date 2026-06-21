@@ -166,7 +166,13 @@ log "Check 3: restarting debezium under snapshot.mode=no_data; asserting NO hist
 "${COMPOSE[@]}" start debezium >/dev/null
 sleep 20
 docker logs heitsi_wal_natssub >/tmp/heitsi_wal_sub.log 2>&1 || true
-REPLAY_COUNT="$(grep -cF "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null || echo 0)"
+# Count matching lines as a single clean integer. `grep -cF || echo 0` is wrong here:
+# on the zero-match PASS path `grep -c` already prints `0` AND exits 1, so the fallback
+# fires and emits a SECOND `0`, yielding a multiline "0\n0" that breaks the `[[ -gt ]]`
+# arithmetic below (WR-07). Pipe through `wc -l` and strip whitespace for a guaranteed
+# single-line integer regardless of match count or a missing file.
+REPLAY_COUNT="$(grep -F "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null | wc -l | tr -d ' ')"
+REPLAY_COUNT="${REPLAY_COUNT:-0}"
 log "  events seen on telemetry.> across the restart: ${REPLAY_COUNT}"
 # A handful of genuinely-new events is fine; a flood of historical rows is not.
 if [[ "${REPLAY_COUNT}" -gt 50 ]]; then
