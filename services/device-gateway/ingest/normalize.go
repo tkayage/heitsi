@@ -44,7 +44,11 @@ func normalizePosition(rd ResolvedDevice, loc *jt808.Location, receivedAt time.T
 		Speed:      &speed,
 		Heading:    &heading,
 		Altitude:   &altitude,
-		GpsTime:    pgtype.Timestamptz{Time: loc.GpsTime, Valid: true},
+		// GpsTime is Valid only when the device actually reported a non-zero time.
+		// A zero/unparseable device time MUST NOT be presented as Valid, or the
+		// repository's received_at fallback (BL-01) is dead — the Go zero time
+		// (0001-01-01) would leak onto the durable bus via OccurredAt.
+		GpsTime:    pgtype.Timestamptz{Time: loc.GpsTime, Valid: !loc.GpsTime.IsZero()},
 		ReceivedAt: pgtype.Timestamptz{Time: receivedAt, Valid: true},
 	}
 	if rd.VehicleID != nil {
@@ -122,7 +126,10 @@ func normalizeAlarm(rd ResolvedDevice, loc *jt808.Location, receivedAt time.Time
 		Latitude:  &lat,
 		Longitude: &lon,
 		Speed:     &speed,
-		EventTime: pgtype.Timestamptz{Time: loc.GpsTime, Valid: true},
+		// EventTime is Valid only when the device reported a non-zero time (same
+		// zero-time guard as the position path, BL-01): a zero device time must
+		// fall back to received_at, never stamp 0001-01-01 onto the bus.
+		EventTime: pgtype.Timestamptz{Time: loc.GpsTime, Valid: !loc.GpsTime.IsZero()},
 		// raw_payload (jsonb) left NULL: the verbatim frame is the raw bytea row.
 		ReceivedAt: pgtype.Timestamptz{Time: receivedAt, Valid: true},
 	}

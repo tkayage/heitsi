@@ -76,6 +76,33 @@ func TestNormalizePositionBCDtoUTC(t *testing.T) {
 	require.False(t, pos.VehicleID.Valid)
 }
 
+// TestNormalizeZeroDeviceTimeNotValid is the BL-01/WR-06 regression guard: when the
+// decoded device time is the Go zero value, the normalizer MUST leave GpsTime/EventTime
+// NOT Valid so the repository's received_at fallback fires and 0001-01-01 never reaches
+// OccurredAt on the durable bus. Producer and guard must agree on what "no device time"
+// looks like.
+func TestNormalizeZeroDeviceTimeNotValid(t *testing.T) {
+	loc, err := jt808.DecodeLocation(goldenLocationBody)
+	require.NoError(t, err)
+	loc.GpsTime = time.Time{} // simulate a frame with no/garbage device time
+	require.True(t, loc.GpsTime.IsZero())
+
+	rd := ResolvedDevice{DeviceID: uuid.Must(uuid.NewV7()), TenantID: uuid.Must(uuid.NewV7())}
+	serverTime := time.Date(2026, 6, 20, 15, 0, 0, 0, time.UTC)
+
+	// Position: a zero device time must NOT be presented as Valid.
+	pos := normalizePosition(rd, loc, serverTime)
+	require.False(t, pos.GpsTime.Valid, "zero GpsTime must be NOT Valid so received_at fallback fires")
+	require.True(t, pos.ReceivedAt.Valid)
+
+	// Alarm: same guard. Set an alarm bit so a row is actually produced.
+	loc.Alarm = 1 << 0 // emergency
+	alarm, ok := normalizeAlarm(rd, loc, serverTime)
+	require.True(t, ok)
+	require.False(t, alarm.EventTime.Valid, "zero EventTime must be NOT Valid so received_at fallback fires")
+	require.True(t, alarm.ReceivedAt.Valid)
+}
+
 // TestNormalizePositionVehicleID asserts an assigned vehicle is threaded into the
 // position row.
 func TestNormalizePositionVehicleID(t *testing.T) {

@@ -143,13 +143,14 @@ func (r *Repository) persistEventsTx(
 			rd.VehicleID = &v
 		}
 		// occurred_at is the DEVICE event time (gps_time), but when the frame carries
-		// no/invalid GPS time GpsTime is NOT Valid and .Time is the Go zero value
-		// (0001-01-01). Stamping year-0001 onto the durable bus breaks downstream
-		// ordering/retention/alerting (BL-01), so fall back to the server received_at
-		// (the same observation time the status path uses) when the device time is
-		// absent.
+		// no/invalid GPS time the producer (normalize.go) leaves GpsTime NOT Valid and
+		// .Time is the Go zero value (0001-01-01). Stamping year-0001 onto the durable
+		// bus breaks downstream ordering/retention/alerting (BL-01), so fall back to the
+		// server received_at (the same observation time the status path uses) when the
+		// device time is absent. The guard checks BOTH .Valid and !IsZero so that no
+		// code path — even one that sets Valid:true on a zero Time — can leak 0001-01-01.
 		occurred := positions[i].ReceivedAt.Time
-		if positions[i].GpsTime.Valid {
+		if positions[i].GpsTime.Valid && !positions[i].GpsTime.Time.IsZero() {
 			occurred = positions[i].GpsTime.Time
 		}
 		ob, err := buildOutboxParams(rd, "device_position_event", id, occurred, positionOutboxBody(positions[i]))
@@ -176,7 +177,7 @@ func (r *Repository) persistEventsTx(
 		// when the device-reported event_time is not Valid, rather than stamping the
 		// Go zero time onto the bus.
 		occurred := alarms[i].ReceivedAt.Time
-		if alarms[i].EventTime.Valid {
+		if alarms[i].EventTime.Valid && !alarms[i].EventTime.Time.IsZero() {
 			occurred = alarms[i].EventTime.Time
 		}
 		ob, err := buildOutboxParams(rd, "device_alarm_event", id, occurred, alarmOutboxBody(alarms[i]))
