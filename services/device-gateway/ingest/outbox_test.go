@@ -96,7 +96,7 @@ func TestOutboxEnvelopeRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(params.Payload, &env))
 
 	require.NotEqual(t, uuid.Nil, env.EventID, "EventID must be a non-zero UUIDv7")
-	require.Equal(t, uint8(7), env.EventID.Version(), "EventID must be UUIDv7")
+	require.Equal(t, uuid.Version(7), env.EventID.Version(), "EventID must be UUIDv7")
 	// The outbox row id equals the envelope EventID (one uuid reused for both).
 	require.Equal(t, env.EventID, uuid.UUID(params.ID.Bytes))
 

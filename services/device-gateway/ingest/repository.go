@@ -104,28 +104,94 @@ func (r *Repository) PersistMessage(
 		if err != nil {
 			return err
 		}
-		for i := range positions {
-			positions[i].TenantID = toPgUUID(tenantID)
-			positions[i].RawMessageID = &rawID
-			if _, err := qtx.InsertDevicePositionEvent(ctx, positions[i]); err != nil {
-				return err // rollback: the raw insert is undone too; device NOT ACKed
-			}
-		}
-		for i := range alarms {
-			alarms[i].TenantID = toPgUUID(tenantID)
-			alarms[i].RawMessageID = &rawID
-			if _, err := qtx.InsertDeviceAlarmEvent(ctx, alarms[i]); err != nil {
-				return err
-			}
-		}
-		for i := range statuses {
-			statuses[i].TenantID = toPgUUID(tenantID)
-			if _, err := qtx.InsertDeviceStatusEvent(ctx, statuses[i]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.persistEventsTx(ctx, qtx, tenantID, &rawID, positions, alarms, statuses)
 	})
+}
+
+// persistEventsTx inserts the position/alarm/status rows and, for each, the matching
+// transactional-outbox row — all on the supplied tx querier (already bound under the
+// tenant-scoped SET LOCAL). It is the shared body of PersistMessage and PersistEvents
+// so both the single-frame and multi-packet-completion paths emit identical outbox
+// rows. rawID, when non-nil, is threaded into every event row's raw_message_id (status
+// events carry no raw_message_id and are unaffected).
+//
+// For each inserted event the source PK the insert RETURNs is captured (previously
+// discarded as `_`) and passed to buildOutboxParams, which mints the 11-field envelope
+// and the outbox row id. The outbox INSERT runs in THIS tx, so a rollback undoes the
+// outbox row together with the event (atomicity is the whole point of the outbox); the
+// device is ACKed only after COMMIT (GW-08). No Go code publishes to NATS — Debezium is
+// the only publisher.
+func (r *Repository) persistEventsTx(
+	ctx context.Context,
+	qtx *sqlc.Queries,
+	tenantID uuid.UUID,
+	rawID *int64,
+	positions []sqlc.InsertDevicePositionEventParams,
+	alarms []sqlc.InsertDeviceAlarmEventParams,
+	statuses []sqlc.InsertDeviceStatusEventParams,
+) error {
+	for i := range positions {
+		positions[i].TenantID = toPgUUID(tenantID)
+		positions[i].RawMessageID = rawID
+		id, err := qtx.InsertDevicePositionEvent(ctx, positions[i])
+		if err != nil {
+			return err // rollback: the raw insert is undone too; device NOT ACKed
+		}
+		rd := ResolvedDevice{DeviceID: positions[i].DeviceID.Bytes, TenantID: tenantID}
+		if positions[i].VehicleID.Valid {
+			v := uuid.UUID(positions[i].VehicleID.Bytes)
+			rd.VehicleID = &v
+		}
+		ob, err := buildOutboxParams(rd, "device_position_event", id, positions[i].GpsTime.Time, outboxBody(positions[i]))
+		if err != nil {
+			return err
+		}
+		if err := qtx.InsertOutboxEvent(ctx, ob); err != nil {
+			return err
+		}
+	}
+	for i := range alarms {
+		alarms[i].TenantID = toPgUUID(tenantID)
+		alarms[i].RawMessageID = rawID
+		id, err := qtx.InsertDeviceAlarmEvent(ctx, alarms[i])
+		if err != nil {
+			return err
+		}
+		rd := ResolvedDevice{DeviceID: alarms[i].DeviceID.Bytes, TenantID: tenantID}
+		if alarms[i].VehicleID.Valid {
+			v := uuid.UUID(alarms[i].VehicleID.Bytes)
+			rd.VehicleID = &v
+		}
+		ob, err := buildOutboxParams(rd, "device_alarm_event", id, alarms[i].EventTime.Time, outboxBody(alarms[i]))
+		if err != nil {
+			return err
+		}
+		if err := qtx.InsertOutboxEvent(ctx, ob); err != nil {
+			return err
+		}
+	}
+	for i := range statuses {
+		statuses[i].TenantID = toPgUUID(tenantID)
+		id, err := qtx.InsertDeviceStatusEvent(ctx, statuses[i])
+		if err != nil {
+			return err
+		}
+		rd := ResolvedDevice{DeviceID: statuses[i].DeviceID.Bytes, TenantID: tenantID}
+		if statuses[i].VehicleID.Valid {
+			v := uuid.UUID(statuses[i].VehicleID.Bytes)
+			rd.VehicleID = &v
+		}
+		// device_status_event has no device-event timestamp column; occurred_at is the
+		// server received_at (the moment the health snapshot was observed).
+		ob, err := buildOutboxParams(rd, "device_status_event", id, statuses[i].ReceivedAt.Time, outboxBody(statuses[i]))
+		if err != nil {
+			return err
+		}
+		if err := qtx.InsertOutboxEvent(ctx, ob); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PersistRaw writes ONLY the raw packet (no normalized event) in one tenant-scoped
@@ -171,27 +237,7 @@ func (r *Repository) PersistEvents(
 ) error {
 	return sharedconfig.WithTenant(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		qtx := r.q.WithTx(tx)
-		for i := range positions {
-			positions[i].TenantID = toPgUUID(tenantID)
-			positions[i].RawMessageID = &rawID
-			if _, err := qtx.InsertDevicePositionEvent(ctx, positions[i]); err != nil {
-				return err
-			}
-		}
-		for i := range alarms {
-			alarms[i].TenantID = toPgUUID(tenantID)
-			alarms[i].RawMessageID = &rawID
-			if _, err := qtx.InsertDeviceAlarmEvent(ctx, alarms[i]); err != nil {
-				return err
-			}
-		}
-		for i := range statuses {
-			statuses[i].TenantID = toPgUUID(tenantID)
-			if _, err := qtx.InsertDeviceStatusEvent(ctx, statuses[i]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.persistEventsTx(ctx, qtx, tenantID, &rawID, positions, alarms, statuses)
 	})
 }
 
