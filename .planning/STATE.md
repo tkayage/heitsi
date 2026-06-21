@@ -6,9 +6,9 @@ current_phase: 03
 current_phase_name: cdc-broker-plumbing
 status: verifying
 stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-06-21T07:51:06.357Z"
+last_updated: "2026-06-21T09:12:00.000Z"
 last_activity: 2026-06-21
-last_activity_desc: Phase 03 execution started
+last_activity_desc: "Completed quick task 260621-cr3: docker-compose migrate-before-Debezium fix"
 progress:
   total_phases: 6
   completed_phases: 4
@@ -120,6 +120,12 @@ None yet.
 - [Phase 1]: Needs a captured real MC105 frame to validate codec (research flag — version negotiation, escaping/checksum, reassembly).
 - [Phase 3]: Subject-routing mechanism (Outbox + Outbox Event Router SMT vs SMT topic-rewrite) is a MEDIUM-confidence decision — spike before committing schema.
 - [Phase 5]: OIDC/JWKS + claim-to-tenant mapping depends on the chosen IdP — verify during BFF/auth planning.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260621-cr3 | Fix docker-compose so migrations run before Debezium starts (one-shot migrate service; debezium depends_on service_completed_successfully) | 2026-06-21 | bba1c8b | [260621-cr3-fix-docker-compose-so-migrations-run-bef](./quick/260621-cr3-fix-docker-compose-so-migrations-run-bef/) |
 
 ## Deferred Items
 
