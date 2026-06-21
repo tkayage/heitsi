@@ -21,6 +21,13 @@ type Config struct {
 	// fires nothing.
 	OverspeedLimitKMH       float64       `env:"OVERSPEED_LIMIT_KMH" envDefault:"100"`
 	OverspeedSustainSeconds time.Duration `env:"OVERSPEED_SUSTAIN_SECONDS" envDefault:"10s"`
+
+	// OfflineCutoff is the age past which a device's last_seen_at makes it
+	// device-offline (ALR-04); SweepInterval is how often the OfflineSweeper ticks
+	// the offline + gps-lost/net-lost scans. Both are operator-tunable. The sweeper
+	// does NO boot-time work — offline is produced only by ticks (clone session.Sweeper).
+	OfflineCutoff time.Duration `env:"OFFLINE_CUTOFF" envDefault:"300s"`
+	SweepInterval time.Duration `env:"SWEEP_INTERVAL" envDefault:"30s"`
 }
 
 // MustLoadConfig parses the environment into a Config or panics. env:",required"

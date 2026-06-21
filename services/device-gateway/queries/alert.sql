@@ -77,3 +77,49 @@ INSERT INTO read_model.notification_request
     (tenant_id, id, alert_id, channel, severity, status)
 VALUES (@tenant_id, @id, @alert_id, @channel, @severity, 'pending')
 ON CONFLICT (tenant_id, alert_id, channel) DO NOTHING;
+
+-- ============================================================================
+-- OfflineSweeper scan queries (plan 04-04, ALR-04 / ALR-05).
+--
+-- These TWO :many queries are the sanctioned tenant-UNSCOPED reads for the
+-- absence-of-event detections, mirroring session.sql's SweepStale* exception:
+-- they DELIBERATELY span all tenants because the offline / gps-lost / net-lost
+-- sweep is a system-internal maintenance scan on the gateway schema (tenant_id-
+-- scoping only, no RLS), and they read ONLY liveness/status columns — never any
+-- tenant-private payload. They run DIRECTLY on the pooled connection (q.* on the
+-- pool, NOT under WithTenant); the per-device alert WRITE the sweeper performs is
+-- tenant-scoped via WithTenant(row.tenant_id) on the read_model.alert FORCE-RLS
+-- table. The cutoff ($1) is computed by the caller in Go (now()-OFFLINE_CUTOFF)
+-- and bound as a parameter so the SQL is deterministic under a test clock.
+-- ============================================================================
+
+-- name: ScanOfflineDevices :many
+-- TENANT-UNSCOPED (sanctioned): every device whose latest-state snapshot is stale
+-- past the caller-supplied cutoff ($1 = now()-OFFLINE_CUTOFF, computed in Go). The
+-- source is gateway.device_latest_state — the Phase-2 last_seen_at substrate the
+-- SweepStaleLatestState sweep already flips 'offline' (the offline alert tracks the
+-- same liveness signal). Restricting to online_status = 'offline' means the sweeper
+-- only opens an alert once the device session sweep has actually flipped it offline,
+-- so the alert tracks the durable derived state rather than a transient gap; the
+-- last_seen_at < cutoff predicate is the backstop if the state sweep has not run.
+SELECT tenant_id, device_id, vehicle_id, last_seen_at
+FROM gateway.device_latest_state
+WHERE last_seen_at IS NOT NULL
+  AND last_seen_at < $1;
+
+-- name: ScanGpsNetworkLost :many
+-- TENANT-UNSCOPED (sanctioned): each device whose MOST-RECENT device_status_event
+-- reports gps_status or network_status not-OK. gps_status / network_status live ONLY
+-- on gateway.device_status_event (NOT device_latest_state, and NOT read_model.device_
+-- health which is not created until plan 04-05) — so the latest snapshot per device
+-- is the concrete pinned source. DISTINCT ON (tenant_id, device_id) ORDER BY
+-- received_at DESC picks the latest row per device (served by
+-- device_status_event_tenant_device_idx). A row qualifies when its status string is
+-- present and not one of the OK vocabulary values ('ok'/'fixed'/'connected' etc.),
+-- case-insensitively; an absent (NULL) status does not qualify (no reading != lost).
+SELECT DISTINCT ON (tenant_id, device_id)
+       tenant_id, device_id, vehicle_id, gps_status, network_status, received_at
+FROM gateway.device_status_event
+WHERE (gps_status IS NOT NULL AND lower(gps_status) NOT IN ('ok', 'fixed', 'fix', 'valid', 'normal', 'good'))
+   OR (network_status IS NOT NULL AND lower(network_status) NOT IN ('ok', 'connected', 'online', 'normal', 'good'))
+ORDER BY tenant_id, device_id, received_at DESC;

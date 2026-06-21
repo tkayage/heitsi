@@ -29,6 +29,14 @@ const (
 	AlertTypeOverspeed = "overspeed"
 	AlertTypeIgnition  = "ignition"
 	AlertTypeSOS       = "sos"
+	// Absence-of-event / status-backstop alert types produced by the OfflineSweeper
+	// (plan 04-04, ALR-04 / ALR-05) rather than the event-driven detectors above.
+	// They are deterministic (non-SOS) types, so they go through UpsertOpenAlert and
+	// keep a single open row per (tenant, vehicle, alert_type) — a device that stays
+	// offline / gps-lost / net-lost across many sweep ticks does not pile up rows.
+	AlertTypeDeviceOffline = "device_offline"
+	AlertTypeGPSLost       = "gps_lost"
+	AlertTypeNetworkLost   = "network_lost"
 )
 
 // Severities (highest→lowest). SOS is always "critical".

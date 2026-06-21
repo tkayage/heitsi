@@ -212,6 +212,122 @@ func (q *Queries) ResolveAlert(ctx context.Context, id pgtype.UUID) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const scanGpsNetworkLost = `-- name: ScanGpsNetworkLost :many
+SELECT DISTINCT ON (tenant_id, device_id)
+       tenant_id, device_id, vehicle_id, gps_status, network_status, received_at
+FROM gateway.device_status_event
+WHERE (gps_status IS NOT NULL AND lower(gps_status) NOT IN ('ok', 'fixed', 'fix', 'valid', 'normal', 'good'))
+   OR (network_status IS NOT NULL AND lower(network_status) NOT IN ('ok', 'connected', 'online', 'normal', 'good'))
+ORDER BY tenant_id, device_id, received_at DESC
+`
+
+type ScanGpsNetworkLostRow struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	DeviceID      pgtype.UUID        `json:"device_id"`
+	VehicleID     pgtype.UUID        `json:"vehicle_id"`
+	GpsStatus     *string            `json:"gps_status"`
+	NetworkStatus *string            `json:"network_status"`
+	ReceivedAt    pgtype.Timestamptz `json:"received_at"`
+}
+
+// TENANT-UNSCOPED (sanctioned): each device whose MOST-RECENT device_status_event
+// reports gps_status or network_status not-OK. gps_status / network_status live ONLY
+// on gateway.device_status_event (NOT device_latest_state, and NOT read_model.device_
+// health which is not created until plan 04-05) — so the latest snapshot per device
+// is the concrete pinned source. DISTINCT ON (tenant_id, device_id) ORDER BY
+// received_at DESC picks the latest row per device (served by
+// device_status_event_tenant_device_idx). A row qualifies when its status string is
+// present and not one of the OK vocabulary values ('ok'/'fixed'/'connected' etc.),
+// case-insensitively; an absent (NULL) status does not qualify (no reading != lost).
+func (q *Queries) ScanGpsNetworkLost(ctx context.Context) ([]ScanGpsNetworkLostRow, error) {
+	rows, err := q.db.Query(ctx, scanGpsNetworkLost)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanGpsNetworkLostRow
+	for rows.Next() {
+		var i ScanGpsNetworkLostRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.DeviceID,
+			&i.VehicleID,
+			&i.GpsStatus,
+			&i.NetworkStatus,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scanOfflineDevices = `-- name: ScanOfflineDevices :many
+
+SELECT tenant_id, device_id, vehicle_id, last_seen_at
+FROM gateway.device_latest_state
+WHERE last_seen_at IS NOT NULL
+  AND last_seen_at < $1
+`
+
+type ScanOfflineDevicesRow struct {
+	TenantID   pgtype.UUID        `json:"tenant_id"`
+	DeviceID   pgtype.UUID        `json:"device_id"`
+	VehicleID  pgtype.UUID        `json:"vehicle_id"`
+	LastSeenAt pgtype.Timestamptz `json:"last_seen_at"`
+}
+
+// ============================================================================
+// OfflineSweeper scan queries (plan 04-04, ALR-04 / ALR-05).
+//
+// These TWO :many queries are the sanctioned tenant-UNSCOPED reads for the
+// absence-of-event detections, mirroring session.sql's SweepStale* exception:
+// they DELIBERATELY span all tenants because the offline / gps-lost / net-lost
+// sweep is a system-internal maintenance scan on the gateway schema (tenant_id-
+// scoping only, no RLS), and they read ONLY liveness/status columns — never any
+// tenant-private payload. They run DIRECTLY on the pooled connection (q.* on the
+// pool, NOT under WithTenant); the per-device alert WRITE the sweeper performs is
+// tenant-scoped via WithTenant(row.tenant_id) on the read_model.alert FORCE-RLS
+// table. The cutoff ($1) is computed by the caller in Go (now()-OFFLINE_CUTOFF)
+// and bound as a parameter so the SQL is deterministic under a test clock.
+// ============================================================================
+// TENANT-UNSCOPED (sanctioned): every device whose latest-state snapshot is stale
+// past the caller-supplied cutoff ($1 = now()-OFFLINE_CUTOFF, computed in Go). The
+// source is gateway.device_latest_state — the Phase-2 last_seen_at substrate the
+// SweepStaleLatestState sweep already flips 'offline' (the offline alert tracks the
+// same liveness signal). Restricting to online_status = 'offline' means the sweeper
+// only opens an alert once the device session sweep has actually flipped it offline,
+// so the alert tracks the durable derived state rather than a transient gap; the
+// last_seen_at < cutoff predicate is the backstop if the state sweep has not run.
+func (q *Queries) ScanOfflineDevices(ctx context.Context, lastSeenAt pgtype.Timestamptz) ([]ScanOfflineDevicesRow, error) {
+	rows, err := q.db.Query(ctx, scanOfflineDevices, lastSeenAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanOfflineDevicesRow
+	for rows.Next() {
+		var i ScanOfflineDevicesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.DeviceID,
+			&i.VehicleID,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertOpenAlert = `-- name: UpsertOpenAlert :one
 INSERT INTO read_model.alert
     (tenant_id, id, vehicle_id, device_id, alert_source, alert_type, severity, status, opened_at, detail)

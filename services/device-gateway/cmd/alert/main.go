@@ -66,14 +66,28 @@ func main() {
 		NoTermOnParseError: true,
 	}, pool)
 
-	// 6. Run under the shared shutdown ctx; gate pool.Close on the run loop's exit so
-	//    an in-flight dedup/effect tx is not aborted by the deferred Close.
+	// 6. OfflineSweeper — the absence-of-event detections (ALR-04 / ALR-05): a ticker
+	//    over device_latest_state.last_seen_at (offline) + the latest device_status_event
+	//    per device (gps-lost / net-lost). It runs alongside the consumer on the SAME
+	//    effect pool and does NO boot-time work (clone session.Sweeper — no false offline
+	//    on restart). Each per-device alert write goes through WithTenant (RLS-policed)
+	//    even though the scan is the one sanctioned tenant-unscoped read.
+	sweeper := alert.NewOfflineSweeper(pool, logger, cfg.SweepInterval, cfg.OfflineCutoff)
+
+	// 7. Run both under the shared shutdown ctx; gate pool.Close on BOTH loops' exit so
+	//    no in-flight dedup/effect or sweep tx is aborted by the deferred Close.
 	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	runErr := make(chan error, 1)
 	go func() {
 		runErr <- cons.Run(shutdownCtx)
+	}()
+
+	sweepDone := make(chan struct{})
+	go func() {
+		sweeper.Run(shutdownCtx)
+		close(sweepDone)
 	}()
 
 	select {
@@ -92,6 +106,13 @@ func main() {
 			logger.Info("alert consumer stopped")
 		case <-time.After(15 * time.Second):
 			logger.Warn("alert consumer stop deadline exceeded; proceeding to shutdown")
+		}
+		// Drain the sweeper too before the deferred pool.Close runs.
+		select {
+		case <-sweepDone:
+			logger.Info("offline sweeper stopped")
+		case <-time.After(15 * time.Second):
+			logger.Warn("offline sweeper stop deadline exceeded; proceeding to shutdown")
 		}
 		logger.Info("alert consumer stopped cleanly")
 	}
