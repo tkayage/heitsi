@@ -2,19 +2,19 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 04
-current_phase_name: first-consumer-end-to-end-tracking-then-alerts-device-health
+current_phase: 05
+current_phase_name: commands-subscription-notifications-bffs
 status: executing
 stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-06-21T12:26:20.237Z"
+last_updated: "2026-06-21T14:06:04.861Z"
 last_activity: 2026-06-21
-last_activity_desc: Phase 04 execution started
+last_activity_desc: Phase 05 execution started
 progress:
   total_phases: 6
-  completed_phases: 4
-  total_plans: 18
-  completed_plans: 13
-  percent: 67
+  completed_phases: 5
+  total_plans: 22
+  completed_plans: 18
+  percent: 82
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-20)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 04 — first-consumer-end-to-end-tracking-then-alerts-device-health
+**Current focus:** Phase 05 — commands-subscription-notifications-bffs
 
 ## Current Position
 
-Phase: 04 (first-consumer-end-to-end-tracking-then-alerts-device-health) — EXECUTING
-Plan: 1 of 5
-Status: Executing Phase 04
-Last activity: 2026-06-21 — Phase 04 execution started
+Phase: 05 (commands-subscription-notifications-bffs) — EXECUTING
+Plan: 1 of 4
+Status: Executing Phase 05
+Last activity: 2026-06-21 — Phase 05 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
