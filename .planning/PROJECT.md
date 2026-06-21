@@ -19,27 +19,31 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ Device Gateway accepts JT808/JT1078 over TCP and decodes protocol messages — v1.0 (codec validated vs real MC105 golden frames)
+- ✓ Gateway persists every raw inbound packet before processing (database-first) — v1.0
+- ✓ Gateway normalizes telemetry into position / alarm / status event tables — v1.0 (AI/video tables ready; emission deferred)
+- ✓ Gateway tracks device connection sessions and online/offline state (restart-safe) — v1.0
+- ✓ Gateway persists outbound device commands and stores correlated command responses — v1.0 (video skeleton-only)
+- ✓ Debezium captures gateway table changes → NATS JetStream by event type — v1.0
+- ✓ Processing consumers are idempotent and tenant-aware (deliver-twice = one effect) — v1.0
+- ✓ Tracking service: latest location, route history, trip/stop/idle detection — v1.0
+- ✓ Alert service: overspeed, ignition, SOS (never dropped), offline, GPS/network-lost + lifecycle + ack — v1.0 (AI/ADAS ingestion deferred)
+- ✓ Device Health snapshot (network/GPS/recording/storage/firmware) — v1.0
+- ✓ Subscription service: plans + feature/limit entitlements + check API — v1.0
+- ✓ Notification service: email/SMS delivery + status + dedup + volume limits — v1.0 (LogSender default; real providers config-gated)
+- ✓ Tenant-aware RBAC + tenant isolation across services/APIs (FORCE RLS) — v1.0
+- ✓ BFF APIs (admin/customer/mobile) read from read models only — v1.0 (pluggable Authenticator; OIDC IdP deferred)
+- ✓ JT808 device simulator as the dev/test harness over real TCP — v1.0
 
 ### Active
 
-<!-- v1 = backend pipeline first. Detailed REQ-IDs live in REQUIREMENTS.md. -->
+<!-- v1.1 candidates — settle the v1.0 deferrals. Fresh REQ-IDs created via /gsd-new-milestone. -->
 
-- [ ] Device Gateway accepts JT808/JT1078 device connections over TCP and decodes protocol messages
-- [ ] Gateway persists every raw inbound packet before processing (database-first)
-- [ ] Gateway normalizes telemetry into position / alarm / status / AI / video event tables
-- [ ] Gateway tracks device connection sessions and online/offline state
-- [ ] Gateway persists outbound device commands and stores command responses
-- [ ] Debezium captures gateway table changes and publishes to NATS JetStream by event type
-- [ ] Processing service consumers are idempotent and tenant-aware
-- [ ] Tracking service maintains latest vehicle location, route history, and trip/stop detection
-- [ ] Alert service evaluates overspeed, ignition, SOS, offline, GPS-lost and AI/ADAS alarm rules with alert lifecycle
-- [ ] Device Health service maintains latest device health snapshot (network, GPS, recording, storage, firmware)
-- [ ] Subscription service manages plans and enforces feature/limit entitlements
-- [ ] Notification service delivers alerts via email/SMS/push with delivery tracking and subscription limits
-- [ ] Tenant-aware RBAC foundation enforces tenant isolation across all services and APIs
-- [ ] BFF APIs (admin / customer / mobile) read from read models, never directly from gateway raw tables
-- [ ] JT808 device simulator drives the gateway over real TCP as the development/test harness
+- [ ] AI/ADAS-DMS alarm ingestion — settle the AI-event source, then wire the `alert_source` seam (ALR-06 carryover)
+- [ ] Real OIDC/IdP wiring (Keycloak/Zitadel) behind the existing pluggable `Authenticator`
+- [ ] Real email/SMS provider credentials (SMTP/SendGrid + Twilio) — promote off the LogSender default
+- [ ] Phase-03 live WAL cap-breach verification (needs ≥8 GiB free disk) + Phase-02 retroactive VERIFICATION.md
+- [ ] SvelteKit admin + customer portals on the BFF read APIs
 
 ### Out of Scope
 
@@ -55,7 +59,7 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 - **Prior work**: A working Go PoC at `/home/tonny/jt808-server-go` already implements a JT808 codec for the 2011/2013/2019 versions (registration 0x0100, location 0x0200, heartbeat, general response, batch location 0x0704, parameter set/query, multimedia 0x8800/0x8802/0x8803), JT1078 audio/video stream control with a relay and an R2/S3 uploader, a TCP server with session/device caches, a Gin HTTP API, and — importantly — a **JT808 terminal device simulator** (`test/datagen`, `test/client`). This de-risks the protocol path and provides a TCP test harness without depending on physical hardware on the desk.
 - **Architecture intent**: Database-first gateway pattern — `Device → Go Device Gateway → Gateway DB → Debezium CDC → NATS JetStream → Processing Services`. The gateway never calls business services directly; all propagation is via CDC events. Customer-facing APIs use read models, not raw gateway tables.
 - **Reference spec**: The original implementation plan lives in `README.md` (services, gateway table schemas, CDC subjects, portal scope, coding rules, Definition of Done).
-- **Current state**: Phase 0 (Foundations + Tenant/Partitioned Schema) complete — `go.work` monorepo, reusable Go service template (Chi/pgx/sqlc/slog, health/ready, correlation-ID logging), and the gateway + read-model schema with tenant-leading composite PKs, time-partitioned telemetry (pg_partman), and fail-closed read-model RLS, proven by a container-backed two-tenant isolation test (TEN-05). Validated: TEN-01..05, REF-01/02, OBS-01/02. Next: Phase 1 — Gateway Codec + Ingest Write-Path.
+- **Current state**: **v1.0 MVP — Telemetry Pipeline SHIPPED (2026-06-21)**, 6 phases / 22 plans / 54 tasks. The full database-first spine works and is integration-verified end-to-end: device → gateway (persist raw + normalized in one tx, ACK after commit) → Debezium CDC → NATS JetStream (`HEITSI_EVENTS`) → idempotent tenant-aware consumers (tracking, alert, device-health, notification) → FORCE-RLS read models → tenant-isolated read APIs + 3 RBAC'd BFFs, plus the command loop (persist→in-gateway-dispatch with `FOR UPDATE SKIP LOCKED` + `expires_at` → device conn → 0x0001 response correlation) and subscription entitlements gating notifications. One Go service (`services/device-gateway`) in a `go.work` monorepo; Chi/pgx/sqlc/goose/slog; nats.go jetstream pull consumers; testcontainers (PG+NATS) integration tests; `docker compose up` brings up the whole CDC loop. **Accepted deferrals → v1.1:** AI/ADAS alarm ingestion (seam built), real OIDC/IdP (seam built), real email/SMS providers (LogSender default), video media path (skeleton), Phase-03 live WAL cap-breach test (disk-gated), Phase-02 retroactive VERIFICATION.md.
 
 ## Constraints
 
@@ -70,13 +74,13 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| First milestone = backend pipeline first | Get gateway → CDC → NATS → tracking/alert consumers solid before building UIs; pipeline is the core value | — Pending |
-| Defer real video streaming/playback to a later milestone | Most complex subsystem; v1 writes commands to `device_command` only | — Pending |
-| Build the gateway codec fresh; PoC is reference-only | Clean database-first persistence model over inherited PoC caching/session assumptions | — Pending |
-| Reuse the PoC's JT808 TCP simulator as the dev/test harness | Exercises the real protocol path from day one without depending on bench hardware | — Pending |
-| Treat MC105 as JT/T 808 + JT/T 1078 standard | PoC validated this; avoids reverse-engineering an "undocumented" protocol | — Pending |
-| Database-first gateway, CDC → NATS, no direct service calls | Durability (raw stored first), decoupling, idempotent consumers | — Pending |
-| Monorepo (apps / services / packages / infrastructure) | Single coordinated codebase for solo development across Go services and frontends | — Pending |
+| First milestone = backend pipeline first | Get gateway → CDC → NATS → tracking/alert consumers solid before building UIs; pipeline is the core value | ✓ Good (v1.0) |
+| Defer real video streaming/playback to a later milestone | Most complex subsystem; v1 writes commands to `device_command` only | ✓ Good (v1.0) |
+| Build the gateway codec fresh; PoC is reference-only | Clean database-first persistence model over inherited PoC caching/session assumptions | ✓ Good (v1.0) |
+| Reuse the PoC's JT808 TCP simulator as the dev/test harness | Exercises the real protocol path from day one without depending on bench hardware | ✓ Good (v1.0) |
+| Treat MC105 as JT/T 808 + JT/T 1078 standard | PoC validated this; avoids reverse-engineering an "undocumented" protocol | ✓ Good (v1.0) |
+| Database-first gateway, CDC → NATS, no direct service calls | Durability (raw stored first), decoupling, idempotent consumers | ✓ Good (v1.0) |
+| Monorepo (apps / services / packages / infrastructure) | Single coordinated codebase for solo development across Go services and frontends | ✓ Good (v1.0) |
 
 ## Evolution
 

@@ -2,19 +2,19 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 05
-current_phase_name: commands-subscription-notifications-bffs
-status: executing
+current_phase: 0
+status: Awaiting next milestone
 stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-06-21T14:06:04.861Z"
+last_updated: "2026-06-21T17:21:56.787Z"
 last_activity: 2026-06-21
-last_activity_desc: Phase 05 execution started
+last_activity_desc: Milestone v1.0 completed and archived
 progress:
   total_phases: 6
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 22
-  completed_plans: 18
-  percent: 82
+  completed_plans: 22
+  percent: 100
+current_phase_name: commands-subscription-notifications-bffs
 ---
 
 # Project State
@@ -28,12 +28,10 @@ See: .planning/PROJECT.md (updated 2026-06-20)
 
 ## Current Position
 
-Phase: 05 (commands-subscription-notifications-bffs) — EXECUTING
-Plan: 1 of 4
-Status: Executing Phase 05
-Last activity: 2026-06-21 — Phase 05 execution started
-
-Progress: [░░░░░░░░░░] 0%
+Phase: Milestone v1.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-06-21 — Milestone v1.0 completed and archived
 
 ## Performance Metrics
 
@@ -131,14 +129,26 @@ None yet.
 
 ## Deferred Items
 
-Items acknowledged and carried forward from previous milestone close:
+Items acknowledged and deferred at v1.0 milestone close on 2026-06-21:
 
 | Category | Item | Status | Deferred At |
 |----------|------|--------|-------------|
-| *(none)* | | | |
+| uat | Phase 03 03-UAT.md — 3 pending scenarios (WAL-safety, consumer zero-loss, no-data snapshot) | testing — needs ≥8 GiB free disk to run e2e scripts | 2026-06-21 |
+| verification | Phase 03 03-VERIFICATION.md — WAL cap-breach behavior unverified-live (disk-gated) | human_needed | 2026-06-21 |
+| process | Phase 02 — no phase-level VERIFICATION.md (functionality confirmed WIRED by milestone integration check) | accepted process gap | 2026-06-21 |
+| scope | ALR-06 AI/ADAS alarm ingestion — pluggable alert_source seam only | deferred to v1.1 (settle AI-event source) | 2026-06-21 |
+| scope | OIDC/IdP wiring — pluggable Authenticator built, dev header seam in use | deferred to v1.1 | 2026-06-21 |
+| scope | Email/SMS providers — LogSender default; SMTP/Twilio config-gated, uncredentialed | deferred to v1.1 | 2026-06-21 |
+| scope | Video media path — commands skeleton-only | deferred (later milestone) | 2026-06-21 |
+
+> Note: the audit-open "debug_sessions: knowledge-base [unknown]" entry is a false-positive — it is the debug knowledge-base file (.planning/debug/knowledge-base.md), not an open session; the only debug session (debezium-heartbeat-503) is resolved + archived.
 
 ## Session Continuity
 
 Last session: 2026-06-21T07:51:00.957Z
 Stopped at: Completed 03-01-PLAN.md
 Resume file: None
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone
