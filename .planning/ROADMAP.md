@@ -24,7 +24,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Gateway Codec + Ingest Write-Path** - Fresh JT808/1078 codec (escape/checksum/version/BCD/time correct), TCP framing guards, raw-then-normalized in one tx, simulator harness (completed 2026-06-20)
 - [x] **Phase 2: Gateway State + Sessions** - Durable, restart-safe device session and online/offline state derived from last_seen + heartbeat sweep (completed 2026-06-20)
 - [x] **Phase 3: CDC + Broker Plumbing** - Debezium Server → NATS JetStream with slot/WAL safety, subject routing, durable consumers, retention sizing (completed 2026-06-21)
-- [ ] **Phase 4: First Consumer End-to-End — Tracking, then Alerts + Device Health** - Idempotent consumers + read models proving the full spine, then widened on the same backbone
+- [x] **Phase 4: First Consumer End-to-End — Tracking, then Alerts + Device Health** - Idempotent consumers + read models proving the full spine, then widened on the same backbone (completed 2026-06-21)
 - [ ] **Phase 5: Commands + Subscription + Notifications + BFFs** - Command write-path, entitlement gating, email/SMS notifications, and tenant-aware read-model BFF APIs
 
 ## Phase Details
@@ -149,24 +149,24 @@ Plans:
 
 > Note: ALR-06 (AI/ADAS-DMS alarm ingestion) is DEFERRED per the locked phase decision — the AI-event source is an open decision. The alert schema carries an `alert_source` seam so an AI source plugs in later without rework, but NO AI ingestion is built this phase. Success criterion #3's "ingests ADAS/DMS AI alarms" clause is therefore intentionally only partially met (AI clause deferred, user-accepted); ALR-06 stays Pending.
 
-**Plans**: 5 plans
+**Plans**: 5/5 plans complete
 
 **Wave 1**
 
-- [ ] 04-01-PLAN.md — Idempotent consumer spine + Tracking ingest: processed_event + tracking migrations, NATS testcontainer, durable-pull consumer + dedup tx, CDC-05 deliver-twice proof, position → latest-location + route_point (CDC-05, TRK-01, TRK-02) (Wave 1)
+- [x] 04-01-PLAN.md — Idempotent consumer spine + Tracking ingest: processed_event + tracking migrations, NATS testcontainer, durable-pull consumer + dedup tx, CDC-05 deliver-twice proof, position → latest-location + route_point (CDC-05, TRK-01, TRK-02) (Wave 1)
 
 **Wave 2** *(blocked on Wave 1)*
 
-- [ ] 04-02-PLAN.md — Tracking semantics + read APIs: trip/stop/idle/distance state machine, GPS-jump filter, haversine, trip migration, GET /vehicles/:id/location|route|trips on cmd/bff (TRK-03, TRK-04, TRK-05, TRK-06) (Wave 2)
-- [ ] 04-03-PLAN.md — Alert detection + lifecycle: alert + notification_request migrations (alert_source AI seam), overspeed/ignition/SOS detectors, new→ack→resolved lifecycle, severity→channel notification requests, cmd/alert consumer; SOS-never-dropped proof (ALR-01, ALR-02, ALR-03, ALR-06 seam, ALR-07, ALR-08) (Wave 2)
+- [x] 04-02-PLAN.md — Tracking semantics + read APIs: trip/stop/idle/distance state machine, GPS-jump filter, haversine, trip migration, GET /vehicles/:id/location|route|trips on cmd/bff (TRK-03, TRK-04, TRK-05, TRK-06) (Wave 2)
+- [x] 04-03-PLAN.md — Alert detection + lifecycle: alert + notification_request migrations (alert_source AI seam), overspeed/ignition/SOS detectors, new→ack→resolved lifecycle, severity→channel notification requests, cmd/alert consumer; SOS-never-dropped proof (ALR-01, ALR-02, ALR-03, ALR-06 seam, ALR-07, ALR-08) (Wave 2)
 
 **Wave 3** *(blocked on Wave 2)*
 
-- [ ] 04-04-PLAN.md — Alert sweep + acknowledge API: OfflineSweeper (offline + gps/net-lost backstop), GET /alerts + POST /alerts/:id/ack on cmd/bff (ALR-04, ALR-05, ALR-07 API) (Wave 3)
+- [x] 04-04-PLAN.md — Alert sweep + acknowledge API: OfflineSweeper (offline + gps/net-lost backstop), GET /alerts + POST /alerts/:id/ack on cmd/bff (ALR-04, ALR-05, ALR-07 API) (Wave 3)
 
 **Wave 4** *(blocked on Wave 3)*
 
-- [ ] 04-05-PLAN.md — Device-Health snapshot + read API: device_health migration, status → snapshot consumer (cmd/device-health), GET /devices/:id/health on cmd/bff (DH-01, DH-02) (Wave 4)
+- [x] 04-05-PLAN.md — Device-Health snapshot + read API: device_health migration, status → snapshot consumer (cmd/device-health), GET /devices/:id/health on cmd/bff (DH-01, DH-02) (Wave 4)
 
 ### Phase 5: Commands + Subscription + Notifications + BFFs
 
@@ -194,5 +194,5 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5
 | 1. Gateway Codec + Ingest Write-Path | 4/4 | Complete   | 2026-06-20 |
 | 2. Gateway State + Sessions | 3/3 | Complete   | 2026-06-20 |
 | 3. CDC + Broker Plumbing | 2/2 | Complete   | 2026-06-21 |
-| 4. Tracking + Alerts + Device Health | 0/5 | Not started | - |
+| 4. Tracking + Alerts + Device Health | 5/5 | Complete   | 2026-06-21 |
 | 5. Commands + Subscription + Notifications + BFFs | 0/TBD | Not started | - |
