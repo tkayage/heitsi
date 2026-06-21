@@ -142,7 +142,17 @@ func (r *Repository) persistEventsTx(
 			v := uuid.UUID(positions[i].VehicleID.Bytes)
 			rd.VehicleID = &v
 		}
-		ob, err := buildOutboxParams(rd, "device_position_event", id, positions[i].GpsTime.Time, outboxBody(positions[i]))
+		// occurred_at is the DEVICE event time (gps_time), but when the frame carries
+		// no/invalid GPS time GpsTime is NOT Valid and .Time is the Go zero value
+		// (0001-01-01). Stamping year-0001 onto the durable bus breaks downstream
+		// ordering/retention/alerting (BL-01), so fall back to the server received_at
+		// (the same observation time the status path uses) when the device time is
+		// absent.
+		occurred := positions[i].ReceivedAt.Time
+		if positions[i].GpsTime.Valid {
+			occurred = positions[i].GpsTime.Time
+		}
+		ob, err := buildOutboxParams(rd, "device_position_event", id, occurred, positionOutboxBody(positions[i]))
 		if err != nil {
 			return err
 		}
@@ -162,7 +172,14 @@ func (r *Repository) persistEventsTx(
 			v := uuid.UUID(alarms[i].VehicleID.Bytes)
 			rd.VehicleID = &v
 		}
-		ob, err := buildOutboxParams(rd, "device_alarm_event", id, alarms[i].EventTime.Time, outboxBody(alarms[i]))
+		// Same NULL-device-time guard as positions (BL-01): fall back to received_at
+		// when the device-reported event_time is not Valid, rather than stamping the
+		// Go zero time onto the bus.
+		occurred := alarms[i].ReceivedAt.Time
+		if alarms[i].EventTime.Valid {
+			occurred = alarms[i].EventTime.Time
+		}
+		ob, err := buildOutboxParams(rd, "device_alarm_event", id, occurred, alarmOutboxBody(alarms[i]))
 		if err != nil {
 			return err
 		}
@@ -183,7 +200,7 @@ func (r *Repository) persistEventsTx(
 		}
 		// device_status_event has no device-event timestamp column; occurred_at is the
 		// server received_at (the moment the health snapshot was observed).
-		ob, err := buildOutboxParams(rd, "device_status_event", id, statuses[i].ReceivedAt.Time, outboxBody(statuses[i]))
+		ob, err := buildOutboxParams(rd, "device_status_event", id, statuses[i].ReceivedAt.Time, statusOutboxBody(statuses[i]))
 		if err != nil {
 			return err
 		}

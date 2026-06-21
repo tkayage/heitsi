@@ -80,18 +80,116 @@ func allLockedSubjects() []string {
 	}
 }
 
-// outboxBody marshals a normalized event's sqlc params into the envelope's Payload
-// body. sqlc emits json tags on the params struct (emit_json_tags: true), so the
-// device-facing event fields (lat/lon/speed, alarm_type, gps_status, …) serialize
-// directly — consumers get the normalized event without the gateway re-shaping it.
-// A marshal failure (effectively impossible for these flat structs) falls back to an
-// empty JSON object rather than failing the ingest tx.
+// The envelope already carries tenant_id, device_id, and vehicle_id at the TOP level
+// (events.Envelope), and raw_message_id is a gateway-internal bigint with no meaning to
+// consumers. The outbox Payload therefore marshals a PROJECTION of the sqlc params that
+// OMITS those routing/identity columns (WR-02): it avoids duplicating tenant_id/device_id
+// inside payload (so a consumer can never trust a divergent inner copy) and never leaks
+// raw_message_id onto the bus. Only the device-facing telemetry fields are carried.
+
+// positionBody is the device-facing projection of a position event (no
+// tenant_id/device_id/vehicle_id/raw_message_id).
+type positionBody struct {
+	Latitude       *float64 `json:"latitude"`
+	Longitude      *float64 `json:"longitude"`
+	Speed          *float64 `json:"speed"`
+	Heading        *float64 `json:"heading"`
+	Altitude       *float64 `json:"altitude"`
+	GpsTime        any      `json:"gps_time"`
+	SatelliteCount *int32   `json:"satellite_count"`
+	GpsFixStatus   *string  `json:"gps_fix_status"`
+	IgnitionStatus *string  `json:"ignition_status"`
+	ReceivedAt     any      `json:"received_at"`
+}
+
+// alarmBody is the device-facing projection of an alarm event.
+type alarmBody struct {
+	AlarmType  *string  `json:"alarm_type"`
+	AlarmCode  *string  `json:"alarm_code"`
+	Severity   *string  `json:"severity"`
+	Latitude   *float64 `json:"latitude"`
+	Longitude  *float64 `json:"longitude"`
+	Speed      *float64 `json:"speed"`
+	EventTime  any      `json:"event_time"`
+	ReceivedAt any      `json:"received_at"`
+}
+
+// statusBody is the device-facing projection of a status/health event.
+type statusBody struct {
+	NetworkType          *string `json:"network_type"`
+	NetworkStatus        *string `json:"network_status"`
+	GpsStatus            *string `json:"gps_status"`
+	RecordingStatus      *string `json:"recording_status"`
+	StorageStatus        *string `json:"storage_status"`
+	StorageCapacity      *int64  `json:"storage_capacity"`
+	StorageAvailable     *int64  `json:"storage_available"`
+	FirmwareVersion      *string `json:"firmware_version"`
+	BatteryOrPowerStatus *string `json:"battery_or_power_status"`
+	IgnitionStatus       *string `json:"ignition_status"`
+	ReceivedAt           any     `json:"received_at"`
+}
+
+// outboxBody marshals an event-type projection into the envelope's Payload body. The
+// projection deliberately omits the routing/identity columns (tenant_id/device_id/
+// vehicle_id/raw_message_id) that already live on the envelope, so consumers get exactly
+// the device-facing normalized event (lat/lon/speed, alarm_type, gps_status, …) with no
+// duplicated or gateway-internal fields (WR-02). A marshal failure (effectively
+// impossible for these flat structs) falls back to an empty JSON object rather than
+// failing the ingest tx.
 func outboxBody(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return json.RawMessage(`{}`)
 	}
 	return json.RawMessage(b)
+}
+
+// positionOutboxBody projects an InsertDevicePositionEventParams to its device-facing
+// body (omitting routing/identity columns).
+func positionOutboxBody(p sqlc.InsertDevicePositionEventParams) json.RawMessage {
+	return outboxBody(positionBody{
+		Latitude:       p.Latitude,
+		Longitude:      p.Longitude,
+		Speed:          p.Speed,
+		Heading:        p.Heading,
+		Altitude:       p.Altitude,
+		GpsTime:        p.GpsTime,
+		SatelliteCount: p.SatelliteCount,
+		GpsFixStatus:   p.GpsFixStatus,
+		IgnitionStatus: p.IgnitionStatus,
+		ReceivedAt:     p.ReceivedAt,
+	})
+}
+
+// alarmOutboxBody projects an InsertDeviceAlarmEventParams to its device-facing body.
+func alarmOutboxBody(a sqlc.InsertDeviceAlarmEventParams) json.RawMessage {
+	return outboxBody(alarmBody{
+		AlarmType:  a.AlarmType,
+		AlarmCode:  a.AlarmCode,
+		Severity:   a.Severity,
+		Latitude:   a.Latitude,
+		Longitude:  a.Longitude,
+		Speed:      a.Speed,
+		EventTime:  a.EventTime,
+		ReceivedAt: a.ReceivedAt,
+	})
+}
+
+// statusOutboxBody projects an InsertDeviceStatusEventParams to its device-facing body.
+func statusOutboxBody(s sqlc.InsertDeviceStatusEventParams) json.RawMessage {
+	return outboxBody(statusBody{
+		NetworkType:          s.NetworkType,
+		NetworkStatus:        s.NetworkStatus,
+		GpsStatus:            s.GpsStatus,
+		RecordingStatus:      s.RecordingStatus,
+		StorageStatus:        s.StorageStatus,
+		StorageCapacity:      s.StorageCapacity,
+		StorageAvailable:     s.StorageAvailable,
+		FirmwareVersion:      s.FirmwareVersion,
+		BatteryOrPowerStatus: s.BatteryOrPowerStatus,
+		IgnitionStatus:       s.IgnitionStatus,
+		ReceivedAt:           s.ReceivedAt,
+	})
 }
 
 // buildOutboxParams assembles the InsertOutboxEventParams for one normalized event.
