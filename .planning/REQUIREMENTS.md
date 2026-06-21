@@ -45,7 +45,7 @@ Backend-pipeline milestone. The bar: telemetry from a real MC105 lands, is norma
 - [x] **CDC-01**: Debezium captures inserts on gateway event tables and publishes them to NATS JetStream
 - [x] **CDC-02**: Events are routed to per-type subjects (telemetry.position/alarm/status/ai_event/video.created, device.command(.response).created)
 - [x] **CDC-03**: Each published event carries the standard envelope (event_id, event_type, tenant_id, device_id, vehicle_id, source_table, source_record_id, occurred_at, published_at, schema_version, payload)
-- [ ] **CDC-04**: The Postgres replication slot is protected against WAL growth (heartbeat + slot size cap + lag monitoring)
+- [x] **CDC-04**: The Postgres replication slot is protected against WAL growth (heartbeat + slot size cap + lag monitoring)
 - [ ] **CDC-05**: Consumers are idempotent — processing the same event_id twice produces exactly one effect
 
 ### Tracking
@@ -175,7 +175,7 @@ Each v1 requirement maps to exactly one phase.
 | CDC-01 | Phase 3 | Complete |
 | CDC-02 | Phase 3 | Complete |
 | CDC-03 | Phase 3 | Complete |
-| CDC-04 | Phase 3 | Pending |
+| CDC-04 | Phase 3 | Complete |
 | CDC-05 | Phase 4 | Pending |
 | TRK-01 | Phase 4 | Pending |
 | TRK-02 | Phase 4 | Pending |
