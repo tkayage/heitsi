@@ -42,18 +42,21 @@ services:
       retries: 10
 
   # NATS JetStream — the broker. One static binary with -js (persistent streams).
-  # The HEITSI_EVENTS stream itself is provisioned in Go (broker.Provision), not
-  # here; this just runs the server with JetStream enabled and a persistent store.
+  # This just runs the server with JetStream enabled and a persistent store. In PROD
+  # the HEITSI_EVENTS stream is provisioned in Go (broker.Provision); in this DEV stack
+  # the one-shot `provision-stream` service below creates it (the gateway isn't run here).
   nats:
     image: nats:2.11
-    command: ["-js", "-sd", "/data"]
+    # -m 8222 enables the HTTP monitoring endpoint so /healthz responds; the healthcheck
+    # below probes it to confirm JetStream is actually serving before dependents start.
+    command: ["-js", "-sd", "/data", "-m", "8222"]
     ports:
       - "4222:4222"
     volumes:
       - heitsi_natsdata:/data
     healthcheck:
-      # NATS exposes a monitoring/health endpoint on 8222 when -m is set; without it
-      # we probe the client port with a TCP check via the built-in nats-server pid.
+      # Monitoring is enabled on 8222 (-m), so /healthz is the real readiness signal;
+      # the nc client-port fallback remains as a belt-and-suspenders check.
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8222/healthz || nc -z 127.0.0.1 4222 || exit 1"]
       interval: 5s
       timeout: 5s
@@ -81,20 +84,54 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # One-shot JetStream stream provisioner — DEV-ONLY substitute for the Go provisioner.
+  #
+  # In PROD the device-gateway owns HEITSI_EVENTS: it calls broker.EnsureStream on boot
+  # (Debezium's sink runs with create-stream=false to avoid subject-overlap, per the
+  # STATE.md decision "Go owns the HEITSI_EVENTS JetStream stream"). But the gateway is
+  # NOT a service in this compose stack (only postgres, nats, debezium, migrate run
+  # here), so nothing would create the stream. Without it, JetStream answers Debezium's
+  # publishes with `503 No Responders` and Debezium exits. To keep `docker compose up`
+  # self-contained, this mirrors scripts/e2e-cdc-check.sh's nats-box provisioning to
+  # create the stream before Debezium publishes. The stream config below is kept
+  # byte-for-byte identical to broker/provision.go and e2e-cdc-check.sh — keep it so.
+  #
+  # `nats stream add` exits non-zero if the stream already exists, so `|| true` makes
+  # the container exit 0 on re-run (same "already exists is ok" tolerance as the e2e
+  # script). `restart: "no"` makes it a true one-shot, matching the `migrate` service.
+  provision-stream:
+    image: natsio/nats-box:latest
+    command:
+      - sh
+      - -c
+      - >-
+        nats --server nats://nats:4222 stream add HEITSI_EVENTS
+        --subjects 'telemetry.>' --subjects 'device.>'
+        --storage file --retention limits --max-age 7d --max-bytes 1GB
+        --discard old --dupe-window 2m --replicas 1 --defaults || true
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: "no"
+
   # Debezium Server 3.5 — CDC from gateway.outbox_event → NATS JetStream. Config is
   # mounted from infrastructure/docker/debezium/application.properties (the Outbox
   # Event Router SMT + nats-jetstream sink). Waits for postgres healthy (the slot
-  # needs the DB up), nats started (the sink target), and the one-shot `migrate`
-  # service to complete — so the dedicated `debezium` role and `heitsi_outbox_pub`
-  # publication (migration 00009) exist before the connector connects.
+  # needs the DB up), nats healthy (the sink target — JetStream confirmed serving), the
+  # one-shot `migrate` service to complete (so the dedicated `debezium` role and
+  # `heitsi_outbox_pub` publication from migration 00009 exist before the connector
+  # connects), and the one-shot `provision-stream` service to complete (so HEITSI_EVENTS
+  # exists before the first publish — else JetStream returns 503 No Responders).
   debezium:
     image: quay.io/debezium/server:3.5
     depends_on:
       postgres:
         condition: service_healthy
       nats:
-        condition: service_started
+        condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      provision-stream:
         condition: service_completed_successfully
     volumes:
       - ./debezium/application.properties:/debezium/config/application.properties:ro
