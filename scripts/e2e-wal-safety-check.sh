@@ -131,20 +131,36 @@ log "Check 2: stopping debezium, then forcing ~$((WAL_TARGET_BYTES / 1024 / 1024
 "${COMPOSE[@]}" stop debezium >/dev/null
 log "  debezium stopped; slot now active=$(psql_q "SELECT active FROM pg_replication_slots WHERE slot_name='${SLOT}';")"
 
-# Generate WAL without unbounded table growth: repeatedly write+truncate a scratch
-# table so the WAL volume climbs past the cap while the data volume stays bounded.
-log "  generating WAL pressure (write+truncate scratch rows); watching wal_status"
+# Generate WAL FAST and with a bounded data volume using pg_logical_emit_message:
+# it writes records straight into the WAL (no table rows, no TOAST, no truncate), so
+# the postgres data volume does NOT grow at all while the slot's retained WAL climbs
+# past the cap. A single long-lived server-side DO loop (one docker exec) honors
+# WAL_TARGET_BYTES as its bound — far faster than the old per-round insert+CHECKPOINT
+# +truncate with a fresh docker exec each round (which was ~7 MiB/s and could not reach
+# 2 GiB inside SLOT_WAIT_SECS). max_slot_wal_keep_size is enforced AT CHECKPOINT TIME,
+# so we checkpoint AFTER generating the target WAL (and then periodically) to make
+# Postgres reclaim the over-cap WAL and invalidate the slot (reserved → lost).
+log "  generating ~$((WAL_TARGET_BYTES / 1024 / 1024)) MiB of WAL via pg_logical_emit_message (bounded data volume), honoring WAL_TARGET_BYTES"
 SLOT_LOST=""
 DEADLINE=$(( $(date +%s) + SLOT_WAIT_SECS ))
-"${COMPOSE[@]}" exec -T postgres psql -U "${PG_USER}" -d "${PG_DB}" -v ON_ERROR_STOP=0 \
-  -c "CREATE UNLOGGED TABLE IF NOT EXISTS public._wal_scratch_keep AS SELECT 1;" \
-  -c "CREATE TABLE IF NOT EXISTS public._wal_scratch (id bigserial, blob text);" >/dev/null 2>&1 || true
+GEN_START="$(date +%s)"
+"${COMPOSE[@]}" exec -T postgres psql -U "${PG_USER}" -d "${PG_DB}" -v ON_ERROR_STOP=0 -tAc "
+DO \$wal\$
+DECLARE
+  start_lsn pg_lsn := pg_current_wal_lsn();
+  payload   text   := repeat('x', 1024*1024);  -- ~1 MiB per emitted record
+BEGIN
+  WHILE pg_wal_lsn_diff(pg_current_wal_lsn(), start_lsn) < ${WAL_TARGET_BYTES}::bigint LOOP
+    PERFORM pg_logical_emit_message(true, 'heitsi_wal_pressure', payload);
+  END LOOP;
+END
+\$wal\$;" >/dev/null 2>&1 || true
+log "  generated ${WAL_TARGET_BYTES} bytes of WAL in $(( $(date +%s) - GEN_START ))s; checkpointing to enforce the ${CAP} cap"
+# Checkpoint (periodically, bounded by SLOT_WAIT_SECS) to let Postgres reclaim the
+# over-cap WAL and invalidate the slot. No per-round WAL generation needed now.
 while [[ $(date +%s) -lt ${DEADLINE} ]]; do
-  # ~16 MiB of WAL per round (1024 rows × ~16 KiB), then truncate to keep data bounded.
   "${COMPOSE[@]}" exec -T postgres psql -U "${PG_USER}" -d "${PG_DB}" -v ON_ERROR_STOP=0 \
-    -c "INSERT INTO public._wal_scratch (blob) SELECT repeat('x', 16384) FROM generate_series(1,1024);" \
-    -c "CHECKPOINT;" \
-    -c "TRUNCATE public._wal_scratch;" >/dev/null 2>&1 || true
+    -c "CHECKPOINT;" >/dev/null 2>&1 || true
   WAL_STATUS="$(psql_q "SELECT wal_status FROM pg_replication_slots WHERE slot_name='${SLOT}';" || echo "")"
   RETAINED="$(psql_q "SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots WHERE slot_name='${SLOT}';" 2>/dev/null || echo "?")"
   log "  wal_status=${WAL_STATUS:-<gone>} retained_wal=${RETAINED}"
@@ -155,23 +171,45 @@ while [[ $(date +%s) -lt ${DEADLINE} ]]; do
   fi
   sleep 3
 done
-"${COMPOSE[@]}" exec -T postgres psql -U "${PG_USER}" -d "${PG_DB}" \
-  -c "DROP TABLE IF EXISTS public._wal_scratch; DROP TABLE IF EXISTS public._wal_scratch_keep;" >/dev/null 2>&1 || true
 [[ -n "${SLOT_LOST}" ]] || fail "slot never reached wal_status=lost within ${SLOT_WAIT_SECS}s (raise WAL_TARGET_BYTES/SLOT_WAIT_SECS, or the cap is higher than expected)"
 PG_VOL_SIZE="$(docker run --rm -v "$(basename "${COMPOSE_DIR}")_heitsi_pgdata":/d alpine:3 du -sh /d 2>/dev/null | awk '{print $1}' || echo "?")"
 log "  PASS — slot invalidated (dropped at the cap); postgres data volume size = ${PG_VOL_SIZE} (bounded, not disk-full)"
 
-# --- Check 3: restart debezium, assert no historical replay ----------------------
-log "Check 3: restarting debezium under snapshot.mode=no_data; asserting NO history replay"
-"${COMPOSE[@]}" start debezium >/dev/null
+# --- Check 3: recover the connector, assert no historical replay ------------------
+# Recovery note: once the slot is INVALIDATED ('lost'), Debezium cannot resume on it.
+# Two pieces of stale state block recovery and must BOTH be cleared:
+#   1. the dead slot row (still present as wal_status='lost') blocks recreation, and
+#   2. Debezium's persisted file offset (/debezium/data/offsets.dat) points at an LSN
+#      that no longer exists, so a bare restart crashes with "change stream ... no
+#      longer available on the server".
+# The correct operational recovery (and exactly what this check verifies — that
+# recovery does NOT replay history under no_data) is to drop the invalidated slot AND
+# clear the stale offset, then restart Debezium so it recreates a fresh slot and, with
+# snapshot.mode=no_data, resumes from the CURRENT LSN without republishing history.
+log "Check 3: clearing the invalidated slot + stale offset, restarting debezium under snapshot.mode=no_data; asserting NO history replay"
+psql_q "SELECT pg_drop_replication_slot('${SLOT}') WHERE EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name='${SLOT}');" >/dev/null 2>&1 || true
+DBZ_VOL="$(basename "${COMPOSE_DIR}")_heitsi_dbzdata"
+docker run --rm -v "${DBZ_VOL}":/d alpine:3 sh -c 'rm -f /d/offsets.dat' >/dev/null 2>&1 || true
+"${COMPOSE[@]}" up -d debezium >/dev/null 2>&1 || true
+# Wait for Debezium to recreate a healthy (non-lost) slot before judging replay.
+for _ in $(seq 1 30); do
+  RECREATED="$(psql_q "SELECT count(*) FROM pg_replication_slots WHERE slot_name='${SLOT}' AND wal_status <> 'lost';" 2>/dev/null || echo 0)"
+  [[ "${RECREATED}" == "1" ]] && break
+  sleep 2
+done
+log "  slot after recovery: wal_status=$(psql_q "SELECT coalesce(wal_status,'<none>') FROM pg_replication_slots WHERE slot_name='${SLOT}';" 2>/dev/null || echo '<none>')"
 sleep 20
 docker logs heitsi_wal_natssub >/tmp/heitsi_wal_sub.log 2>&1 || true
-# Count matching lines as a single clean integer. `grep -cF || echo 0` is wrong here:
-# on the zero-match PASS path `grep -c` already prints `0` AND exits 1, so the fallback
-# fires and emits a SECOND `0`, yielding a multiline "0\n0" that breaks the `[[ -gt ]]`
-# arithmetic below (WR-07). Pipe through `wc -l` and strip whitespace for a guaranteed
-# single-line integer regardless of match count or a missing file.
-REPLAY_COUNT="$(grep -F "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null | wc -l | tr -d ' ')"
+# Count matching lines as a single clean integer. Two traps to avoid:
+#   - `grep -cF || echo 0`: on the zero-match PASS path `grep -c` prints `0` AND exits 1,
+#     so the fallback fires and emits a SECOND `0` -> "0\n0" breaks the `[[ -gt ]]`
+#     arithmetic below (WR-07).
+#   - `set -o pipefail` (in effect here): a zero-match `grep` exits 1, which makes the
+#     whole `grep | wc -l | tr` pipeline exit 1, so under `set -e` the REPLAY_COUNT
+#     assignment itself aborts the script on the PASS path. Guard the grep with `|| true`.
+# Pipe through `wc -l` and strip whitespace for a guaranteed single-line integer
+# regardless of match count or a missing file.
+REPLAY_COUNT="$({ grep -F "${SUBJECT}" /tmp/heitsi_wal_sub.log 2>/dev/null || true; } | wc -l | tr -d ' ')"
 REPLAY_COUNT="${REPLAY_COUNT:-0}"
 log "  events seen on telemetry.> across the restart: ${REPLAY_COUNT}"
 # A handful of genuinely-new events is fine; a flood of historical rows is not.
