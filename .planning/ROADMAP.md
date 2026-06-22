@@ -14,13 +14,13 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 - [x] Phase 0: Foundations + Tenant/Partitioned Schema (4/4 plans) — verified
 - [x] Phase 1: Gateway Codec + Ingest Write-Path (4/4 plans) — verified
 - [x] Phase 2: Gateway State + Sessions (3/3 plans) — executed (no phase VERIFICATION.md; functionality WIRED per milestone integration check)
-- [x] Phase 3: CDC + Broker Plumbing (2/2 plans) — verified (WAL cap-breach test deferred, disk-gated)
+- [x] Phase 3: CDC + Broker Plumbing (2/2 plans) — verified (incl. live WAL cap-breach + zero-loss + no_data e2e, 2026-06-22)
 - [x] Phase 4: First Consumer E2E — Tracking, Alerts, Device-Health (5/5 plans) — verified (ALR-06 AI ingestion deferred)
 - [x] Phase 5: Commands + Subscription + Notifications + BFFs (4/4 plans) — verified (OIDC/providers/video deferred)
 
 **Delivered:** the full database-first telemetry spine — device → gateway (persist raw + normalized in one tx) → Debezium CDC → NATS JetStream → idempotent tenant-aware consumers → FORCE-RLS read models → tenant-isolated read APIs/BFFs, plus the commercial loop (persist-then-dispatch commands with response correlation, subscription entitlements + limits, notification delivery, 3 RBAC'd BFFs). 22 plans, 54 tasks. All 6 cross-phase E2E flows verified WIRED.
 
-**Accepted deferrals → v1.1 backlog:** AI/ADAS alarm ingestion (ALR-06, pluggable `alert_source` seam built); real OIDC/IdP (pluggable `Authenticator` built); real email/SMS providers (LogSender default); video media path (skeleton commands only); Phase-03 live WAL cap-breach verification (disk-gated); Phase-02 retroactive VERIFICATION.md.
+**Accepted deferrals → v1.1 backlog:** AI/ADAS alarm ingestion (ALR-06, pluggable `alert_source` seam built); real OIDC/IdP (pluggable `Authenticator` built); real email/SMS providers (LogSender default); video media path (skeleton commands only); Phase-02 retroactive VERIFICATION.md. _(Phase-03 live WAL cap-breach verification — completed 2026-06-22, no longer deferred.)_
 
 </details>
 

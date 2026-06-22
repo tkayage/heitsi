@@ -1,9 +1,10 @@
 ---
 phase: 03-cdc-broker-plumbing
 verified: 2026-06-21T00:00:00Z
-status: human_needed
-score: 6/9 must-haves verified
-behavior_unverified: 3
+human_verified: 2026-06-22T00:00:00Z
+status: verified
+score: 9/9 must-haves verified
+behavior_unverified: 0
 overrides_applied: 0
 behavior_unverified_items:
   - truth: "Stopping the Debezium connector keeps WAL bounded — the slot is invalidated/dropped at max_slot_wal_keep_size rather than filling the disk (CDC-04 / success #2)"
@@ -33,9 +34,25 @@ human_verification:
 # Phase 3: CDC + Broker Plumbing Verification Report
 
 **Phase Goal:** Inserts on gateway event tables are captured by Debezium Server and published to NATS JetStream on per-type subjects, each carrying the full standard envelope; the Postgres replication slot is protected against WAL growth and streams sized so a consumer can be down for a deploy without losing data.
-**Verified:** 2026-06-21
-**Status:** human_needed
+**Verified:** 2026-06-21 (automated) · 2026-06-22 (human verification complete)
+**Status:** verified
 **Re-verification:** No — initial verification
+
+## Human Verification Outcome (2026-06-22)
+
+All three deferred success criteria were run live against the docker-compose stack and
+**PASSED** (recorded in `03-UAT.md`, 3/3 passed, 0 issues). Score is now **9/9**.
+
+| # | Truth | Result | Evidence |
+| --- | ----- | ------ | -------- |
+| 7 | Stopping Debezium keeps WAL bounded — slot invalidated at the cap, not disk-full | ✓ VERIFIED | `e2e-wal-safety-check.sh` PASS: 3221225472 bytes of WAL in ~4s → wal_status reserved → **lost**, postgres volume bounded at ~1.0G (96G of 135G free) |
+| 8 | A down durable consumer comes back and loses no events (Limits-retention) | ✓ VERIFIED | `e2e-consumer-zeroloss-check.sh` PASS: HEITSI_EVENTS retained the events with no consumer; durable consumer drained 25/25 by event_id, num_pending=0 |
+| 9 | `snapshot.mode=no_data` does not replay history on connector restart | ✓ VERIFIED | Check 3 PASS: fresh slot recreated, resumed at current LSN, 0 history-replay events on `telemetry.>` across restart |
+
+The initial deferral blockers (host disk headroom; fresh-volume sink 503) were resolved, and
+the e2e scripts themselves carried five latent defects that masked the passing behavior — all
+fixed and merged to `master` (commit `5140f6f`; fixes `a0ffb50`, `eee301c`). See the resolved
+debug session `phase-03-e2e-script-fixes`. The system under test was healthy throughout.
 
 ## Goal Achievement
 
