@@ -27,7 +27,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 ### 🚧 v1.1 Integrations + Web Portals (Phases 6–13)
 
-- [ ] **Phase 6: OIDC / IdP Auth** - Real OIDC login behind the existing `Authenticator`; `tenant_id`/`role` from JWKS-verified claims only
+- [x] **Phase 6: OIDC / IdP Auth** - Real OIDC login behind the existing `Authenticator`; `tenant_id`/`role` from JWKS-verified claims only (completed 2026-06-23)
 - [ ] **Phase 7: Admin Write-Path API** - Tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` source tables with RLS `WITH CHECK`
 - [ ] **Phase 8: React (Next.js) Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design
 - [ ] **Phase 9: React (Next.js) Customer Portal + Live Updates** - Tenant tracking/trips/alerts/health/entitlements UI with MapLibre + SSE live map
@@ -51,7 +51,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. A user can log out, and expired/rotated tokens are handled (refresh + JWKS rotation) without a re-login storm
   5. Role-gated access (operator / tenant-admin / viewer) is enforced at the BFF via `RequireRole`
 
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans complete
 **Wave 1**
 
 - [x] 06-01-PLAN.md — Schema foundation: idp_org_map table, role-vocab reconciliation (00019), idp.sql queries + sqlc regen
@@ -62,7 +62,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 06-03-PLAN.md — BFF AUTH_MODE wiring (3 BFFs) + Zitadel compose service + reproducible bootstrap + one-real-token spike + README
+- [x] 06-03-PLAN.md — BFF AUTH_MODE wiring (3 BFFs) + Zitadel compose service + reproducible bootstrap + one-real-token spike + README
 
 ### Phase 7: Admin Write-Path API
 
@@ -177,7 +177,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 3. CDC + Broker Plumbing | v1.0 | 2/2 | Complete | 2026-06-21 |
 | 4. First Consumer E2E | v1.0 | 5/5 | Complete | 2026-06-21 |
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
-| 6. OIDC / IdP Auth | v1.1 | 2/3 | In Progress|  |
+| 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 0/? | Not started | - |
 | 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |

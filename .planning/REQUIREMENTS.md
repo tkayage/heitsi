@@ -10,7 +10,7 @@
 
 ### Authentication & Identity (AUTH)
 
-- [ ] **AUTH-01**: A portal user can log in through the self-hosted OIDC IdP (Zitadel) and receive a server-side session (SSR, HttpOnly cookie)
+- [x] **AUTH-01**: A portal user can log in through the self-hosted OIDC IdP (Zitadel) and receive a server-side session (SSR, HttpOnly cookie)
 - [x] **AUTH-02**: The BFF verifies the JWT against the IdP JWKS and derives `tenant_id` + `role` from signed claims only — never from a client-set header
 - [x] **AUTH-03**: A forged or unmapped tenant claim is rejected (fail closed); a two-tenant test proves no cross-tenant access through the real token path
 - [x] **AUTH-04**: A user can log out, and expired/rotated tokens are handled (refresh + JWKS rotation)
@@ -105,7 +105,7 @@
 
 | REQ-ID | Phase | Status |
 |--------|-------|--------|
-| AUTH-01 | Phase 6 | Pending |
+| AUTH-01 | Phase 6 | Complete |
 | AUTH-02 | Phase 6 | Complete |
 | AUTH-03 | Phase 6 | Complete |
 | AUTH-04 | Phase 6 | Complete |
