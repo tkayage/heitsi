@@ -51,7 +51,12 @@ func buildAuthenticator(ctx context.Context, cfg Config, pool *pgxpool.Pool, log
 			log.Error("AUTH_MODE=oidc requires OIDC_ISSUER and OIDC_AUDIENCE; refusing to start")
 			os.Exit(1) // fail closed: never serve oidc mode without an enforced audience
 		}
-		provider, err := oidc.NewProvider(ctx, cfg.OIDCIssuer)
+		// Bound the discovery HTTP call (WR-04): a hung/unreachable IdP must produce
+		// a fast, observable failure rather than wedging the BFF in NewProvider with
+		// no deadline. The timeout reaches the os.Exit(1) fail-closed branch promptly.
+		discCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		provider, err := oidc.NewProvider(discCtx, cfg.OIDCIssuer)
 		if err != nil {
 			log.Error("oidc discovery failed; refusing to start", "issuer", cfg.OIDCIssuer, "error", err)
 			os.Exit(1) // fail closed: never serve without a verifier
