@@ -42,6 +42,16 @@ import (
 func buildAuthenticator(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) api.Authenticator {
 	switch cfg.AuthMode {
 	case "oidc":
+		// Conditional-required validation (CR-01): OIDC_ISSUER and OIDC_AUDIENCE are
+		// only required in oidc mode, so this belongs in code, not an env struct tag.
+		// An empty OIDC_AUDIENCE → empty ClientID silently disables the aud-confusion
+		// defense (T-06-08): the binary would start and serve as if `aud` were checked
+		// when it is not. A misconfigured security control MUST fail loudly at startup,
+		// not silently weaken the gate — fail closed exactly like the discovery branch.
+		if cfg.OIDCIssuer == "" || cfg.OIDCAudience == "" {
+			log.Error("AUTH_MODE=oidc requires OIDC_ISSUER and OIDC_AUDIENCE; refusing to start")
+			os.Exit(1) // fail closed: never serve oidc mode without an enforced audience
+		}
 		provider, err := oidc.NewProvider(ctx, cfg.OIDCIssuer)
 		if err != nil {
 			log.Error("oidc discovery failed; refusing to start", "issuer", cfg.OIDCIssuer, "error", err)
