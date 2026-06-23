@@ -1,0 +1,201 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// OIDCAuthenticator is the real IdP-backed Authenticator (the resolution of threat
+// T-00-09): it verifies a Bearer access token against the IdP JWKS (signature + iss
+// + aud + exp via go-oidc) BEFORE reading any claim, then derives the calling tenant
+// SOLELY from the IdP-minted resource-owner org claim via the authoritative
+// gateway.idp_org_map binding (a miss fails closed → ok=false → downstream 403). It
+// drops in behind the FROZEN Authenticator interface (api/auth.go) with zero
+// signature change, so the tenant-context, role-gate, and per-tenant-tx middleware
+// are all untouched.
+//
+// All cryptography is the go-oidc library's job; the only authored policy is the
+// org→tenant lookup and the role flattening (mapRole). The Authorization header /
+// bearer token is NEVER logged (Security Domain V8 — mirrors the DSN-redaction
+// discipline the BFF mains already follow).
+type OIDCAuthenticator struct {
+	verifier *oidc.IDTokenVerifier
+	pool     *pgxpool.Pool
+	log      *slog.Logger
+}
+
+// NewOIDCAuthenticator builds an OIDCAuthenticator from a constructed verifier (the
+// caller — Plan 03's buildAuthenticator — does the oidc.NewProvider discovery and
+// provider.Verifier(&oidc.Config{ClientID: OIDC_AUDIENCE}) so aud is enforced), the
+// shared pool (gateway-schema lookups, no RLS — D-09), and a base logger.
+func NewOIDCAuthenticator(verifier *oidc.IDTokenVerifier, pool *pgxpool.Pool, log *slog.Logger) *OIDCAuthenticator {
+	return &OIDCAuthenticator{verifier: verifier, pool: pool, log: log}
+}
+
+// Authenticate verifies the Bearer token then maps it to (tenant_id, role). The
+// ordering is load-bearing (RESEARCH Pattern 2): the signature/iss/aud/exp are
+// verified by go-oidc BEFORE any claim is read — a forged or expired token never
+// reaches the claim decode or the DB. It returns (uuid.Nil, "", false) on: a
+// missing/empty Bearer, a verify failure, a claim-decode failure, AND an unmapped
+// org (fail closed). The single ok bool collapses 401/403 into "tenant-less → 403"
+// downstream, which is sufficient for AUTH-03/04 and keeps the frozen interface.
+func (a *OIDCAuthenticator) Authenticate(r *http.Request) (uuid.UUID, string, bool) {
+	raw := bearerToken(r.Header.Get("Authorization"))
+	if raw == "" {
+		return uuid.Nil, "", false
+	}
+
+	// (1) Verify enforces RS256 sig via the JWKS key set + iss + aud + exp. This
+	// MUST happen before any claim is read — the request path NEVER parses an
+	// unverified credential (no unverified parse, no manual decode-before-verify).
+	idToken, err := a.verifier.Verify(r.Context(), raw)
+	if err != nil {
+		// Log the error CLASS only at debug — never the credential value (V8).
+		a.logf().Debug("oidc verify rejected credential", "err_class", "verify")
+		return uuid.Nil, "", false
+	}
+
+	// (2) ONLY NOW decode the verified claims. The resource-owner org claim is the
+	// authoritative tenant input; the project-roles claim is Zitadel's nested
+	// map[role]map[orgID]orgName shape (Pitfall 6 — keys are role names).
+	var claims struct {
+		Sub             string                       `json:"sub"`
+		ResourceOwnerID string                       `json:"urn:zitadel:iam:user:resourceowner:id"`
+		ProjectRoles    map[string]map[string]string `json:"urn:zitadel:iam:org:project:roles"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		a.logf().Debug("oidc claim decode failed", "err_class", "claims")
+		return uuid.Nil, "", false
+	}
+
+	// (3) tenant comes ONLY from the signed resource-owner org claim → idp_org_map.
+	// An unmapped (but validly-signed) org fails closed (threat T-06-05).
+	tenantID, ok := a.lookupTenant(r.Context(), claims.ResourceOwnerID)
+	if !ok {
+		a.logf().Info("oidc org has no idp_org_map row — failing closed")
+		return uuid.Nil, "", false
+	}
+
+	// (4) flatten the project-roles claim to one canonical heitsi role.
+	role := mapRole(claims.ProjectRoles)
+
+	// (5) best-effort JIT provisioning keyed on sub. A provisioning error must NOT
+	// fail the request (it would 500 a read) — log and continue.
+	a.jitProvision(r.Context(), claims.Sub, tenantID, role)
+
+	return tenantID, role, true
+}
+
+// lookupTenant resolves the IdP-minted org id to a heitsi tenant_id via the
+// authoritative gateway.idp_org_map binding. It runs on the gateway schema, which
+// has NO RLS (D-09), so it uses sqlc.New(a.pool) directly with no per-tenant tx
+// wrapper — the org id is the lookup INPUT and tenant_id the OUTPUT (the audited
+// non-tenant-scoped
+// exception). A zero-row result (pgx.ErrNoRows) is the fail-closed signal.
+func (a *OIDCAuthenticator) lookupTenant(ctx context.Context, idpOrgID string) (uuid.UUID, bool) {
+	if idpOrgID == "" {
+		return uuid.Nil, false
+	}
+	row, err := sqlc.New(a.pool).GetTenantByIdpOrg(ctx, idpOrgID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			a.logf().Error("idp_org_map lookup failed", "err_class", "db")
+		}
+		return uuid.Nil, false
+	}
+	if !row.Valid {
+		return uuid.Nil, false
+	}
+	return uuid.UUID(row.Bytes), true
+}
+
+// jitProvision idempotently upserts a gateway.users row keyed on the IdP sub
+// (threat T-06-03). The id is a Go-minted UUIDv7 (D-06); email is NOT NULL in 00005
+// (Plan 01 SUMMARY note), so we pass the sub as the email fallback for now — a
+// claim-derived email is a later refinement. Errors are logged and swallowed:
+// provisioning must never 500 a read. Runs on the gateway schema (no RLS, D-09) via
+// sqlc.New(a.pool) with no per-tenant tx wrapper.
+func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenantID uuid.UUID, role string) {
+	if sub == "" || role == "" {
+		// No usable identity/role to persist — the request still proceeds; the role
+		// (possibly "") is gated by RequireRole downstream.
+		return
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		a.logf().Error("jit provision: uuid mint failed", "err_class", "uuid")
+		return
+	}
+	subCopy := sub
+	if err := sqlc.New(a.pool).UpsertUserBySub(ctx, sqlc.UpsertUserBySubParams{
+		ID:       pgtype.UUID{Bytes: id, Valid: true},
+		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+		Email:    sub, // NOT NULL fallback (Plan 01 SUMMARY); claim email is a later refinement.
+		Role:     role,
+		IdpSub:   &subCopy,
+	}); err != nil {
+		a.logf().Error("jit provision upsert failed (request continues)", "err_class", "db")
+	}
+}
+
+// mapRole flattens Zitadel's nested project-roles claim (map[roleName]map[orgID]orgName)
+// to ONE canonical heitsi role with a fixed precedence operator > tenant-admin >
+// viewer. Role names that are not already canonical but denote elevated access (e.g.
+// an "admin" or "owner" project role) fold to tenant-admin (Open Q1). It returns ""
+// when no role matches, so RequireRole denies (an empty role is not stashed in the
+// request context — see TenantContext).
+func mapRole(projectRoles map[string]map[string]string) string {
+	var sawTenantAdmin, sawViewer bool
+	for name := range projectRoles {
+		switch name {
+		case "operator":
+			// Highest precedence — short-circuit.
+			return "operator"
+		case "tenant-admin", "admin", "owner":
+			sawTenantAdmin = true
+		case "viewer":
+			sawViewer = true
+		}
+	}
+	if sawTenantAdmin {
+		return "tenant-admin"
+	}
+	if sawViewer {
+		return "viewer"
+	}
+	return ""
+}
+
+// bearerToken strips a case-insensitive "Bearer " prefix from an Authorization
+// header value, returning the raw token or "" when the header is absent or not a
+// Bearer credential. The token value is returned, never logged by callers (V8).
+func bearerToken(header string) string {
+	const prefix = "bearer "
+	if len(header) < len(prefix) {
+		return ""
+	}
+	if !strings.EqualFold(header[:len(prefix)], prefix) {
+		return ""
+	}
+	return strings.TrimSpace(header[len(prefix):])
+}
+
+// logf returns a non-nil logger: the configured one, or a discarding default so the
+// authenticator never panics on a nil logger. Callers pass only error classes —
+// never the credential value — as slog args (V8).
+func (a *OIDCAuthenticator) logf() *slog.Logger {
+	if a.log != nil {
+		return a.log
+	}
+	return slog.Default()
+}
