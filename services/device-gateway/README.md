@@ -216,13 +216,84 @@ docker run --rm -e DATABASE_URL=... -p 8080:8080 heitsi/device-gateway
 The runtime image is `gcr.io/distroless/static:nonroot` — no shell, no package
 manager, unprivileged user — minimizing the base-image attack surface.
 
+## Authentication (OIDC) — Phase 6
+
+Each BFF (`admin-bff`, `customer-bff`, `mobile-bff`) selects its authentication
+mode at startup from a single env knob. The `Authenticator` interface (Phase 0
+seam) is unchanged; only which implementation is wired in differs.
+
+| Variable        | Required           | Default  | Description                                                                                                   |
+| --------------- | ------------------ | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `AUTH_MODE`     | no                 | `header` | `header` (test/dev) or `oidc` (deployed). **Default stays `header`** so existing tests/dev are unaffected.     |
+| `OIDC_ISSUER`   | yes when `oidc`    | —        | Zitadel discovery base URL (the BFF appends `/.well-known/openid-configuration`). Dev: `http://localhost:8080`. |
+| `OIDC_AUDIENCE` | yes when `oidc`    | —        | The `heitsi-bff` application's **client id**. Enforced as the token `aud` (`SkipClientIDCheck` is never set).  |
+
+### The deploy flip — `AUTH_MODE=oidc` is a DEPLOY change, not a code change
+
+- **`AUTH_MODE=header` (default).** `buildAuthenticator` wires `HeaderAuthenticator{}`
+  exactly as before — `tenant_id`/`role` come from the `X-Tenant-ID`/`X-Role`
+  headers. This is the **test/dev seam** (T-00-09 is accepted there). It is **NOT a
+  trust boundary** and is decommissioned in deployed BFFs by the env flip below.
+- **`AUTH_MODE=oidc` (deployed).** Each BFF builds an `OIDCAuthenticator` from
+  `oidc.NewProvider(ctx, OIDC_ISSUER)` + `provider.Verifier(&oidc.Config{ClientID: OIDC_AUDIENCE})`
+  at startup. If OIDC discovery fails, the BFF **refuses to boot** (`os.Exit(1)`) —
+  it **never serves header-trusting requests in oidc mode** (fail closed, T-06-11).
+
+Flipping a deployed BFF to real auth is purely environment:
+
+```bash
+AUTH_MODE=oidc OIDC_ISSUER=http://localhost:8080 OIDC_AUDIENCE=<heitsi-bff-client-id>
+```
+
+### Claims are the only trust source in `oidc` mode
+
+In `oidc` mode the `X-Tenant-ID` and `X-Role` headers are **ignored entirely** —
+`tenant_id` and `role` are derived **only** from JWKS-verified signed claims:
+
+- The Bearer token's signature (RS256 via the IdP JWKS), `iss`, `aud`, and `exp` are
+  verified **before any claim is read** (verify-then-map).
+- `tenant_id` is derived **solely** from the signed `urn:zitadel:iam:user:resourceowner:id`
+  org claim, mapped through `gateway.idp_org_map` (org id → tenant_id).
+- `role` is flattened from the `urn:zitadel:iam:org:project:roles` claim to one
+  canonical value in the vocabulary **`operator | tenant-admin | viewer`**
+  (precedence `operator > tenant-admin > viewer`; Zitadel `admin`/`owner` fold to
+  `tenant-admin`; no match → `""` → `RequireRole` denies).
+
+### Fail-closed semantics
+
+- Invalid / forged / expired token → not authenticated → **403**.
+- Valid token whose org has **no `idp_org_map` row** → tenant-less → **403**.
+- Misconfigured / absent pool → tenant-less (never panics) → **403**.
+
+### The IdP (Zitadel) + `ZITADEL_MASTERKEY`
+
+The self-hosted Zitadel IdP runs from a concrete-tag compose service
+(`ghcr.io/zitadel/zitadel:v4.15.3`) with its own Postgres backend. Bringing it up,
+creating the two test Organizations, seeding the `gateway.idp_org_map` rows, and
+exporting `OIDC_ISSUER`/`OIDC_AUDIENCE` are documented in
+[`infrastructure/docker/zitadel/bootstrap.md`](../../infrastructure/docker/zitadel/bootstrap.md).
+
+`ZITADEL_MASTERKEY` is a **32-character** secret sourced from your secret store
+(`${ZITADEL_MASTERKEY}` in compose — **never committed**). Once set it is
+**immutable**: changing it loses all data Zitadel encrypted with it (client
+secrets, signing keys).
+
+> **Pre-deploy verification (deferred).** Before enabling `AUTH_MODE=oidc` against a
+> live Zitadel, decode one real access token and confirm the research assumptions the
+> verifier relies on: **A1** the token is a JWT (not opaque — Auth Token Type = JWT),
+> **A2** `urn:zitadel:iam:user:resourceowner:id` is present and equals the owning org
+> id, **A3** `urn:zitadel:iam:org:project:roles` is a nested role map. The OIDC verify
+> path is currently proven only against the mock IdP (Plan 06-02). See step 6 of the
+> bootstrap doc.
+
 ## Security notes (Phase 0)
 
-The tenant and role context are wired as **seams only**, sourced from the
-`X-Tenant-ID` and `X-Role` request headers. **These are NOT authenticated in
-Phase 0** — they exist so the tenant-scoping and `RequireRole` access-control
-wiring is in place and tested. Real OIDC/JWT claim→tenant validation arrives in
-Phase 5; until then these headers must not be treated as a trust boundary.
+The tenant and role context were originally wired as **seams only** (Phase 0),
+sourced from the `X-Tenant-ID` and `X-Role` request headers and **not
+authenticated**. As of **Phase 6** those headers are a trust boundary **only in
+`AUTH_MODE=header`** (test/dev). In deployed BFFs running `AUTH_MODE=oidc` the
+headers are ignored and `tenant_id`/`role` come exclusively from JWKS-verified
+signed claims — see [Authentication (OIDC)](#authentication-oidc--phase-6) above.
 
 ## Tests
 
