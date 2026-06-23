@@ -1,6 +1,6 @@
 # Requirements — Milestone v1.1 (Integrations + Web Portals)
 
-**Milestone goal:** Make the shipped v1.0 telemetry pipeline usable and production-wired — settle the backend deferrals (OIDC, AI/ADAS, real notifications), add the admin write path, and put SvelteKit admin + customer portals on top of the BFFs. Plus three chosen differentiators (operator dashboard, geofences, SSE live map).
+**Milestone goal:** Make the shipped v1.0 telemetry pipeline usable and production-wired — settle the backend deferrals (OIDC, AI/ADAS, real notifications), add the admin write path, and put React (Next.js App Router) admin + customer portals on top of the BFFs. Plus three chosen differentiators (operator dashboard, geofences, SSE live map).
 
 **Grounding:** `.planning/research/SUMMARY.md` (+ STACK/FEATURES/ARCHITECTURE/PITFALLS). The v1.0 spine, FORCE-RLS read models, `WithTenant`, pluggable `Authenticator`/`Sender`, and the dormant `alert_source` seam + `device_ai_event` table + reserved `telemetry.ai_event.created` subject all already exist.
 
@@ -25,17 +25,17 @@
 - [ ] **MGMT-07**: All management writes go to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected; no writes to read-model tables
 
 ### Admin Portal (ADMIN)
-> **Design source:** the admin + customer portals must implement the **"Heitsi - Hi-Fi Prototype"** design (imported via the claude_design MCP — `https://claude.ai/design/p/82c7646b-3922-4683-9819-f9913a8f1596`). Treat it as the visual/UX contract for the portal phases.
-- [ ] **ADMIN-01**: SvelteKit admin portal (`apps/admin-portal`) with OIDC login, talking to admin-bff
+> **Stack:** React / Next.js App Router (SSR, server-side OIDC session). **Design source:** the admin + customer portals must implement the **"Heitsi - Hi-Fi Prototype"** design (imported via the claude_design MCP — `https://claude.ai/design/p/82c7646b-3922-4683-9819-f9913a8f1596`; prototype is React, so its components port directly). Treat it as the visual/UX contract for the portal phases.
+- [ ] **ADMIN-01**: React (Next.js App Router) admin portal (`apps/admin-portal`) with server-side OIDC login, talking to admin-bff
 - [ ] **ADMIN-02**: Manage customers / tenants UI
 - [ ] **ADMIN-03**: Manage fleets / vehicles / devices UI (including device serial bind)
 - [ ] **ADMIN-04**: Manage subscriptions / plan assignment UI
 - [ ] **ADMIN-05**: Manage users / roles UI
-- [ ] **ADMIN-06**: No module-scoped tenant state in `*.server.ts`; the user's token is forwarded to the BFF; a two-tenant concurrent-SSR test proves no leak
+- [ ] **ADMIN-06**: No module-scoped/global request state in server components or route handlers (per-request context only); the user's token is forwarded to the BFF (no god-mode service token); a two-tenant concurrent-request test proves no cross-tenant leak
 
 ### Customer Portal (PORTAL)
-- [ ] **PORTAL-01**: SvelteKit customer portal (`apps/customer-portal`) with OIDC login, talking to customer-bff
-- [ ] **PORTAL-02**: Live map of the tenant's vehicles (MapLibre GL) backed by a new batch `GET /vehicles/locations` endpoint
+- [ ] **PORTAL-01**: React (Next.js App Router) customer portal (`apps/customer-portal`) with server-side OIDC login, talking to customer-bff
+- [ ] **PORTAL-02**: Live map of the tenant's vehicles (MapLibre GL React) backed by a new batch `GET /vehicles/locations` endpoint
 - [ ] **PORTAL-03**: Per-vehicle route replay and trip history
 - [ ] **PORTAL-04**: Alert inbox with acknowledge
 - [ ] **PORTAL-05**: Device health view

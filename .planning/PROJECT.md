@@ -2,7 +2,7 @@
 
 ## What This Is
 
-heitsi is a multi-tenant vehicle telemetry SaaS platform for fleet operators. It ingests telemetry from MC105 in-vehicle devices (GPS/location, alarms, AI/ADAS events, device health, and video) through a database-first Go gateway, processes it through an event-driven pipeline, and surfaces live tracking, alerting, subscriptions, and (later) live/recorded video to customers via SvelteKit web portals and a Flutter mobile app. Operators manage customers, fleets, vehicles, devices, and subscriptions through a dedicated admin portal.
+heitsi is a multi-tenant vehicle telemetry SaaS platform for fleet operators. It ingests telemetry from MC105 in-vehicle devices (GPS/location, alarms, AI/ADAS events, device health, and video) through a database-first Go gateway, processes it through an event-driven pipeline, and surfaces live tracking, alerting, subscriptions, and (later) live/recorded video to customers via React (Next.js) web portals and a Flutter mobile app. Operators manage customers, fleets, vehicles, devices, and subscriptions through a dedicated admin portal.
 
 ## Core Value
 
@@ -17,14 +17,14 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 
 ## Current Milestone: v1.1 Integrations + Web Portals
 
-**Goal:** Make the shipped telemetry pipeline usable and production-wired — settle the v1.0 backend deferrals and put SvelteKit admin + customer portals on top of the existing BFF read APIs.
+**Goal:** Make the shipped telemetry pipeline usable and production-wired — settle the v1.0 backend deferrals and put React (Next.js App Router) admin + customer portals on top of the existing BFF read APIs.
 
 **Target features:**
 - AI/ADAS-DMS alarm ingestion — wire the deferred `alert_source` seam to a settled AI-event source
 - Real OIDC/IdP auth (Keycloak/Zitadel) behind the existing pluggable `Authenticator`
 - Real notification providers behind the pluggable `Sender` — AWS SES (email), Infobip (SMS + WhatsApp), Firebase Cloud Messaging (push, new channel); supersedes the v1.0 go-mail/twilio-go stubs and promotes WhatsApp from its v1.0 "later" status
-- SvelteKit admin portal — manage customers, fleets, vehicles, devices, subscriptions (admin BFF, command-write)
-- SvelteKit customer portal — live tracking map, route/trip history, alerts + ack, device health, entitlements (customer BFF)
+- React (Next.js App Router) admin portal — manage customers, fleets, vehicles, devices, subscriptions (admin BFF, command-write)
+- React (Next.js App Router) customer portal — live tracking map, route/trip history, alerts + ack, device health, entitlements (customer BFF)
 - Phase-02 retroactive VERIFICATION.md (close the v1.0 verification gap)
 
 **Deferred to v2.0:** live/recorded video (JT1078 media path), Flutter mobile app, billing/payments checkout.
@@ -57,7 +57,7 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 - [ ] Real OIDC/IdP wiring (Keycloak/Zitadel) behind the existing pluggable `Authenticator`
 - [ ] Real email/SMS provider credentials (SMTP/SendGrid + Twilio) — promote off the LogSender default
 - [ ] Phase-03 live WAL cap-breach verification (needs ≥8 GiB free disk) + Phase-02 retroactive VERIFICATION.md
-- [ ] SvelteKit admin + customer portals on the BFF read APIs
+- [ ] React (Next.js) admin + customer portals on the BFF read APIs
 
 ### Out of Scope
 
@@ -77,7 +77,7 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 
 ## Constraints
 
-- **Tech stack**: Backend in Go (Chi or Gin), PostgreSQL with pgx + sqlc, Debezium for CDC, NATS JetStream as broker, S3-compatible object storage, OIDC/JWT auth, RBAC + tenant isolation, Docker, Kubernetes-ready. Frontends in SvelteKit (admin + customer portals) and Flutter (mobile). — Set by the implementation plan and existing ecosystem familiarity.
+- **Tech stack**: Backend in Go (Chi or Gin), PostgreSQL with pgx + sqlc, Debezium for CDC, NATS JetStream as broker, S3-compatible object storage, OIDC/JWT auth, RBAC + tenant isolation, Docker, Kubernetes-ready. Frontends in React / Next.js App Router (admin + customer portals) and Flutter (mobile). — Frontend stack changed from SvelteKit → React on 2026-06-23 (matches the imported Hi-Fi Prototype, which is React).
 - **Architecture**: Database-first gateway with CDC → NATS; gateway must persist raw payloads before processing and acknowledge devices quickly; processing consumers must be idempotent. — Core design principle; ensures durability and decoupling.
 - **Multi-tenancy**: Every service must be tenant-aware; no query or mutation without tenant context. — Hard SaaS isolation requirement.
 - **Protocol**: Must interoperate with real MC105 hardware over JT/T 808 + JT/T 1078. — Devices are fixed; platform adapts to them.

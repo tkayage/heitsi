@@ -7,8 +7,14 @@ Imported from the Claude Design project **Heitsi** (`claude.ai/design`) via the 
 - **Imported:** 2026-06-23
 
 This is the **visual/UX contract** for the v1.1 web portals (ROADMAP Phases 8 & 9). It is a
-reference, not the production app — the portals are built in **SvelteKit** (per the design's own
-`plan.txt` and the v1.1 roadmap), adopting the token system in `hifi-styles.css`.
+reference, not the production app — the portals are built in **React / Next.js App Router**
+(stack chosen 2026-06-23; the design's `plan.txt` originally said SvelteKit, but we standardized
+on React to match this prototype directly), adopting the token system in `hifi-styles.css`.
+
+> Because the prototype is already React, the `hifi-*.jsx` screens port **directly** into the
+> Next.js portals — no Svelte rewrite. Reuse the components; swap the prototype's browser-Babel
+> setup for a real Next.js build, move OIDC to a server-side session, and replace mock data with
+> BFF calls.
 
 ## What's in this folder (imported)
 
@@ -23,7 +29,7 @@ reference, not the production app — the portals are built in **SvelteKit** (pe
 
 ## Not yet copied locally (live in the design project)
 
-The per-screen React sources are the reference for the Phase 8/9 SvelteKit port. They remain in
+The per-screen React sources are the reference for the Phase 8/9 Next.js port. They remain in
 the design project and can be pulled on demand when each phase is executed:
 
 - **Shared kit:** `hifi-kit.jsx` (icons `Ico`, `Btn`, badges, `AdminShell`, `CustomerShell`, `HeitsiMark`), `hifi-actions.jsx`
@@ -38,12 +44,12 @@ the design project and can be pulled on demand when each phase is executed:
 
 ## Screen inventory → v1.1 roadmap mapping
 
-**Admin Portal (→ Phase 8 — SvelteKit `apps/admin-portal`):**
+**Admin Portal (→ Phase 8 — React/Next.js `apps/admin-portal`):**
 Dashboard · Customers · Fleets · Vehicles · Devices · Device Onboarding · Subscriptions ·
 Alerts · Users & Roles · Settings → **MGMT-01..07 / ADMIN-01..06**
 Firmware · Audit Logs → *future (not in v1.1 requirements)*
 
-**Customer Portal (→ Phase 9 — SvelteKit `apps/customer-portal`):**
+**Customer Portal (→ Phase 9 — React/Next.js `apps/customer-portal`):**
 Dashboard · Map · Vehicles · Alerts → **PORTAL-01..07 / SSE-01**
 Drivers · Reports → *future*; **Live Video · Playback → v2.0 (JT1078, out of v1.1 scope)**
 
@@ -51,7 +57,7 @@ Drivers · Reports → *future*; **Live Video · Playback → v2.0 (JT1078, out 
 
 ## Using this during Phase 8 / 9
 
-1. Adopt `hifi-styles.css` tokens as the portals' design tokens (port `.hs` variables to the SvelteKit theme).
-2. Port `hifi-kit.jsx` primitives to Svelte components (Button, Badge, Icon, Shell, Table, Stat, Drawer, Toast).
+1. Adopt `hifi-styles.css` tokens as the portals' design tokens (use it directly, or port `.hs` variables into the Next.js theme / CSS layer).
+2. Reuse `hifi-kit.jsx` primitives as React components (Button, Badge, Icon, Shell, Table, Stat, Drawer, Toast) — they're already React; just productionize.
 3. Build each route against its screen in the live prototype; pull the matching `hifi-*.jsx` for exact markup/spacing when implementing.
-4. Honor the Phase 8/9 success criteria (SSR, no module-scoped tenant state, token forwarding) — the design is the *visual* contract; the security contract comes from the roadmap.
+4. Honor the Phase 8/9 success criteria (server-side OIDC session, no module-scoped/global server state, token forwarding) — the design is the *visual* contract; the security contract comes from the roadmap.

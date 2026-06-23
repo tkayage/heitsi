@@ -29,8 +29,8 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 - [ ] **Phase 6: OIDC / IdP Auth** - Real OIDC login behind the existing `Authenticator`; `tenant_id`/`role` from JWKS-verified claims only
 - [ ] **Phase 7: Admin Write-Path API** - Tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` source tables with RLS `WITH CHECK`
-- [ ] **Phase 8: SvelteKit Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design
-- [ ] **Phase 9: SvelteKit Customer Portal + Live Updates** - Tenant tracking/trips/alerts/health/entitlements UI with MapLibre + SSE live map
+- [ ] **Phase 8: React (Next.js) Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design
+- [ ] **Phase 9: React (Next.js) Customer Portal + Live Updates** - Tenant tracking/trips/alerts/health/entitlements UI with MapLibre + SSE live map
 - [ ] **Phase 10: AI/ADAS Ingestion** - Golden-frame spike, decode 0x64/0x65, emit `device_ai_event`, raise `alert_source='ai'` alerts
 - [ ] **Phase 11: Real Notification Providers** - AWS SES (email), Infobip (SMS + WhatsApp), Firebase (push) behind the `Sender`, with token registration
 - [ ] **Phase 12: Geofences** - Per-tenant geofence write-path + enter/exit consumer + portal map overlay
@@ -62,28 +62,28 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   5. Every management write goes to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected by the database
 **Plans**: TBD
 
-### Phase 8: SvelteKit Admin Portal
-**Goal**: An operator can manage the entire customer/fleet/vehicle/device/subscription/user estate through a SvelteKit admin portal that forwards the logged-in user's token and leaks no tenant state across concurrent SSR requests.
+### Phase 8: React (Next.js) Admin Portal
+**Goal**: An operator can manage the entire customer/fleet/vehicle/device/subscription/user estate through a React (Next.js) admin portal that forwards the logged-in user's token and leaks no tenant state across concurrent SSR requests.
 **Depends on**: Phase 6 (login), Phase 7 (write endpoints to call)
 **Requirements**: ADMIN-01, ADMIN-02, ADMIN-03, ADMIN-04, ADMIN-05, ADMIN-06
 **Success Criteria** (what must be TRUE):
-  1. The `apps/admin-portal` SvelteKit app supports OIDC login and talks to admin-bff, implementing the "Heitsi - Hi-Fi Prototype" design (visual/UX contract)
+  1. The `apps/admin-portal` React (Next.js) app supports OIDC login and talks to admin-bff, implementing the "Heitsi - Hi-Fi Prototype" design (visual/UX contract)
   2. An operator can manage customers/tenants, fleets/vehicles/devices (including device serial bind), subscriptions/plan assignment, and users/roles entirely through the UI
-  3. No module-scoped tenant state exists in any `*.server.ts`; a two-tenant concurrent-SSR test proves no cross-tenant leak
-  4. SSR `load`/form actions forward the user's session token to the BFF (never a god-mode service token); the UI issues no direct read-model writes
+  3. No module-scoped/global request state in server components or route handlers (per-request context only); a two-tenant concurrent-request test proves no cross-tenant leak
+  4. Server components / server actions / route handlers forward the user's session token to the BFF (never a god-mode service token); the UI issues no direct read-model writes
 **Plans**: TBD
 **UI hint**: yes
 
-### Phase 9: SvelteKit Customer Portal + Live Updates
-**Goal**: A tenant user can watch their fleet move on a live map and review trips, alerts, device health, and entitlements through a SvelteKit customer portal that updates in place via SSE with graceful polling fallback.
+### Phase 9: React (Next.js) Customer Portal + Live Updates
+**Goal**: A tenant user can watch their fleet move on a live map and review trips, alerts, device health, and entitlements through a React (Next.js) customer portal that updates in place via SSE with graceful polling fallback.
 **Depends on**: Phase 6 (login) — parallelizable with Phase 8 once auth lands
 **Requirements**: PORTAL-01, PORTAL-02, PORTAL-03, PORTAL-04, PORTAL-05, PORTAL-06, PORTAL-07, SSE-01
 **Success Criteria** (what must be TRUE):
-  1. The `apps/customer-portal` SvelteKit app supports OIDC login and talks to customer-bff, implementing the "Heitsi - Hi-Fi Prototype" design
+  1. The `apps/customer-portal` React (Next.js) app supports OIDC login and talks to customer-bff, implementing the "Heitsi - Hi-Fi Prototype" design
   2. A tenant user sees a live MapLibre GL map of their vehicles backed by a new batch `GET /vehicles/locations` endpoint, with a staleness indicator and in-place marker updates (no marker churn)
   3. A tenant user can replay a per-vehicle route, review trip history, work an alert inbox with acknowledge, view device health, and see entitlements / plan + usage
   4. The map receives live position/alert updates via Server-Sent Events and falls back gracefully to polling when SSE is unavailable
-  5. The same SSR foundation holds: no module-scoped tenant state, the user's token is forwarded, and a concurrent two-tenant test proves no leak
+  5. The same SSR foundation holds: no module-scoped/global request state on the server, the user's token is forwarded, and a concurrent two-tenant test proves no leak
 **Plans**: TBD
 **UI hint**: yes
 
@@ -144,7 +144,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 0/? | Not started | - |
 | 7. Admin Write-Path API | v1.1 | 0/? | Not started | - |
-| 8. SvelteKit Admin Portal | v1.1 | 0/? | Not started | - |
+| 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |

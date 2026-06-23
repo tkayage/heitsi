@@ -5,6 +5,17 @@
 **Researched:** 2026-06-23
 **Confidence:** HIGH
 
+> **STACK OVERRIDE (2026-06-23, post-research):** the web portals are built in **React / Next.js
+> App Router**, not SvelteKit. The research below was written assuming SvelteKit — read every
+> "SvelteKit" reference as "React (Next.js App Router)". The findings still hold: the security
+> model is identical (server-side OIDC session, BFF as the authoritative tenant boundary,
+> per-request context with no module-scoped/global server state). The SSR tenant-leak pitfalls
+> map 1:1 from SvelteKit `*.server.ts` to Next.js server components / route handlers. Bonus: the
+> imported Hi-Fi Prototype is already React, so its components port directly (no Svelte rewrite).
+> The MapLibre wrapper changes from `svelte-maplibre-gl` to a React binding (`react-map-gl` or
+> direct `maplibre-gl`). Alternative if preferred: a Vite React SPA with a thin OIDC frontend
+> server (shifts SSR criteria to "SPA holds no service token; all tenant scoping at the BFF").
+
 ## Executive Summary
 
 v1.1 is a **subsequent-milestone integration study, not a greenfield build.** The v1.0 telemetry spine is shipped and end-to-end verified: device → database-first gateway → Debezium CDC → NATS JetStream → idempotent tenant-aware consumers → FORCE-RLS read models → three RBAC'd BFFs. Every one of the four v1.1 capabilities (real OIDC, admin management, AI/ADAS ingestion, real email/SMS) was deliberately built as a **dormant seam** in v1.0 — a pluggable `Authenticator`, the `alert_source` column + reserved `telemetry.ai_event.created` subject + `device_ai_event` table, and a config-gated `Sender` (go-mail/twilio-go already coded). The research converges on one theme: **v1.1 activates seams and adds two SvelteKit frontends; it does not redesign the spine, and it must not re-introduce infrastructure the backend already owns** (no new broker, no Node API layer, no second auth system, no JT1078 media path).

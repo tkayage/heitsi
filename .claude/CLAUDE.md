@@ -4,13 +4,13 @@
 
 **heitsi — Vehicle Telemetry SaaS Platform**
 
-heitsi is a multi-tenant vehicle telemetry SaaS platform for fleet operators. It ingests telemetry from MC105 in-vehicle devices (GPS/location, alarms, AI/ADAS events, device health, and video) through a database-first Go gateway, processes it through an event-driven pipeline, and surfaces live tracking, alerting, subscriptions, and (later) live/recorded video to customers via SvelteKit web portals and a Flutter mobile app. Operators manage customers, fleets, vehicles, devices, and subscriptions through a dedicated admin portal.
+heitsi is a multi-tenant vehicle telemetry SaaS platform for fleet operators. It ingests telemetry from MC105 in-vehicle devices (GPS/location, alarms, AI/ADAS events, device health, and video) through a database-first Go gateway, processes it through an event-driven pipeline, and surfaces live tracking, alerting, subscriptions, and (later) live/recorded video to customers via React (Next.js) web portals and a Flutter mobile app. Operators manage customers, fleets, vehicles, devices, and subscriptions through a dedicated admin portal.
 
 **Core Value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts. If everything else fails, the ingestion-to-tracking pipeline must work.
 
 ### Constraints
 
-- **Tech stack**: Backend in Go (Chi or Gin), PostgreSQL with pgx + sqlc, Debezium for CDC, NATS JetStream as broker, S3-compatible object storage, OIDC/JWT auth, RBAC + tenant isolation, Docker, Kubernetes-ready. Frontends in SvelteKit (admin + customer portals) and Flutter (mobile). — Set by the implementation plan and existing ecosystem familiarity.
+- **Tech stack**: Backend in Go (Chi or Gin), PostgreSQL with pgx + sqlc, Debezium for CDC, NATS JetStream as broker, S3-compatible object storage, OIDC/JWT auth, RBAC + tenant isolation, Docker, Kubernetes-ready. Frontends in React / Next.js App Router (admin + customer portals) and Flutter (mobile). — Frontend stack changed from SvelteKit → React on 2026-06-23 to match the imported Hi-Fi Prototype (React).
 - **Architecture**: Database-first gateway with CDC → NATS; gateway must persist raw payloads before processing and acknowledge devices quickly; processing consumers must be idempotent. — Core design principle; ensures durability and decoupling.
 - **Multi-tenancy**: Every service must be tenant-aware; no query or mutation without tenant context. — Hard SaaS isolation requirement.
 - **Protocol**: Must interoperate with real MC105 hardware over JT/T 808 + JT/T 1078. — Devices are fixed; platform adapts to them.
