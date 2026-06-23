@@ -24,10 +24,35 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// buildAuthenticator selects the request-path identity seam from AUTH_MODE
+// (RESEARCH Code Examples). Under "oidc" it runs OIDC discovery against
+// OIDC_ISSUER and builds a JWKS-backed verifier pinned to OIDC_AUDIENCE (so
+// `aud` is enforced), then returns the real OIDCAuthenticator — and if discovery
+// fails it FAILS CLOSED via os.Exit(1) so the BFF never serves header-trusting
+// requests without a verifier (T-06-11). The default "header" branch returns the
+// unauthenticated HeaderAuthenticator dev seam, preserving existing tests/dev.
+// The issuer is logged on error for diagnosis; no secret is ever logged.
+func buildAuthenticator(ctx context.Context, cfg Config, pool *pgxpool.Pool, log *slog.Logger) api.Authenticator {
+	switch cfg.AuthMode {
+	case "oidc":
+		provider, err := oidc.NewProvider(ctx, cfg.OIDCIssuer)
+		if err != nil {
+			log.Error("oidc discovery failed; refusing to start", "issuer", cfg.OIDCIssuer, "error", err)
+			os.Exit(1) // fail closed: never serve without a verifier
+		}
+		verifier := provider.Verifier(&oidc.Config{ClientID: cfg.OIDCAudience})
+		return api.NewOIDCAuthenticator(verifier, pool, log)
+	default: // "header" — tests/dev only (T-00-09 dev seam)
+		return api.HeaderAuthenticator{}
+	}
+}
 
 func main() {
 	ctx := context.Background()
@@ -43,12 +68,18 @@ func main() {
 	pool := db.MustPool(ctx, cfg.DatabaseURL)
 	defer pool.Close()
 
+	// 3b. Authenticator — built from AUTH_MODE (default "header"); oidc mode
+	//     fails closed (os.Exit) if IdP discovery fails, never serving without a
+	//     verifier.
+	auth := buildAuthenticator(ctx, cfg, pool, logger)
+
 	// 4. HandlerConfig — the single wiring seam (D-12); RouteSetMobile mounts the
 	//    minimal read-only mobile subset (live location + alert feed).
 	router := api.Handler(&api.HandlerConfig{
-		Logger:   logger,
-		Pool:     pool,
-		RouteSet: api.RouteSetMobile,
+		Logger:        logger,
+		Pool:          pool,
+		RouteSet:      api.RouteSetMobile,
+		Authenticator: auth,
 	})
 
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02): a bare
