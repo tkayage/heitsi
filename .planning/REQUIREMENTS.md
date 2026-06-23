@@ -9,13 +9,15 @@
 ## v1.1 Requirements
 
 ### Authentication & Identity (AUTH)
+
 - [ ] **AUTH-01**: A portal user can log in through the self-hosted OIDC IdP (Zitadel) and receive a server-side session (SSR, HttpOnly cookie)
 - [ ] **AUTH-02**: The BFF verifies the JWT against the IdP JWKS and derives `tenant_id` + `role` from signed claims only — never from a client-set header
-- [ ] **AUTH-03**: A forged or unmapped tenant claim is rejected (fail closed); a two-tenant test proves no cross-tenant access through the real token path
+- [x] **AUTH-03**: A forged or unmapped tenant claim is rejected (fail closed); a two-tenant test proves no cross-tenant access through the real token path
 - [ ] **AUTH-04**: A user can log out, and expired/rotated tokens are handled (refresh + JWKS rotation)
-- [ ] **AUTH-05**: Role-gated access (operator / tenant-admin / viewer) is enforced at the BFF via `RequireRole`
+- [x] **AUTH-05**: Role-gated access (operator / tenant-admin / viewer) is enforced at the BFF via `RequireRole`
 
 ### Management / Admin Write-Path API (MGMT)
+
 - [ ] **MGMT-01**: An operator can create / update / deactivate a customer (tenant)
 - [ ] **MGMT-02**: An operator or tenant-admin can create / update / delete fleets
 - [ ] **MGMT-03**: An operator or tenant-admin can create / update / delete vehicles
@@ -25,7 +27,9 @@
 - [ ] **MGMT-07**: All management writes go to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected; no writes to read-model tables
 
 ### Admin Portal (ADMIN)
+
 > **Stack:** React / Next.js App Router (SSR, server-side OIDC session). **Design source:** the admin + customer portals must implement the **"Heitsi - Hi-Fi Prototype"** design (imported via the claude_design MCP — `https://claude.ai/design/p/82c7646b-3922-4683-9819-f9913a8f1596`; prototype is React, so its components port directly). Treat it as the visual/UX contract for the portal phases.
+
 - [ ] **ADMIN-01**: React (Next.js App Router) admin portal (`apps/admin-portal`) with server-side OIDC login, talking to admin-bff
 - [ ] **ADMIN-02**: Manage customers / tenants UI
 - [ ] **ADMIN-03**: Manage fleets / vehicles / devices UI (including device serial bind)
@@ -34,6 +38,7 @@
 - [ ] **ADMIN-06**: No module-scoped/global request state in server components or route handlers (per-request context only); the user's token is forwarded to the BFF (no god-mode service token); a two-tenant concurrent-request test proves no cross-tenant leak
 
 ### Customer Portal (PORTAL)
+
 - [ ] **PORTAL-01**: React (Next.js App Router) customer portal (`apps/customer-portal`) with server-side OIDC login, talking to customer-bff
 - [ ] **PORTAL-02**: Live map of the tenant's vehicles (MapLibre GL React) backed by a new batch `GET /vehicles/locations` endpoint
 - [ ] **PORTAL-03**: Per-vehicle route replay and trip history
@@ -43,9 +48,11 @@
 - [ ] **PORTAL-07**: Live-map staleness indicator + in-place marker updates (no marker churn)
 
 ### Live Updates (SSE) — *differentiator*
+
 - [ ] **SSE-01**: The customer portal receives live position/alert updates via Server-Sent Events, with graceful fallback to polling
 
 ### AI/ADAS Ingestion (AIE) — *settles the ALR-06 carryover*
+
 - [ ] **AIE-01**: Settle the AI-event source via a golden-frame spike against a real MC105 ADAS/DMS frame; record the decision (closes the open AI-source decision in project memory)
 - [ ] **AIE-02**: The gateway decodes 0x64 (ADAS) / 0x65 (DSM) additional-info blocks and persists `device_ai_event`
 - [ ] **AIE-03**: The gateway emits `telemetry.ai_event.created` via the existing outbox
@@ -53,7 +60,9 @@
 - [ ] **AIE-05**: Unknown alarm-type codes are logged (not defaulted); no JT1078 attachment dependency (nullable `media_ref` placeholder for v2.0)
 
 ### Notifications — Real Providers (NOTIF)
+
 > **Provider change (overrides research):** v1.0's go-mail (SMTP) + twilio-go are **not** carried forward. v1.1 implements new `Sender` providers — **AWS SES** (email), **Infobip** (SMS + WhatsApp), **Firebase Cloud Messaging** (push). This is real new integration code per channel, not just credentialing. Push is a **new channel** the v1.0 system did not have.
+
 - [ ] **NOTIF-01**: Real email delivery via the **AWS SES** API behind the existing pluggable `Sender` (replaces the LogSender default)
 - [ ] **NOTIF-02**: Real SMS delivery via **Infobip** behind the `Sender`
 - [ ] **NOTIF-03**: **WhatsApp** delivery via **Infobip** (WhatsApp Business API) behind the `Sender`, including template/opt-in handling
@@ -62,16 +71,19 @@
 - [ ] **NOTIF-06**: Provider secrets (AWS SES, Infobip, Firebase) sourced from env/secret store; email domain auth (SPF/DKIM/DMARC) + WhatsApp sender verification documented
 
 ### Geofences (GEO) — *differentiator*
+
 - [ ] **GEO-01**: An operator or tenant-admin can define per-tenant geofence zones (write-path + RLS `WITH CHECK`)
 - [ ] **GEO-02**: A consumer evaluates vehicle positions against geofences and raises enter/exit alerts (idempotent, tenant-aware)
 - [ ] **GEO-03**: Geofences and their enter/exit alerts are visible and manageable in the portals (map overlay)
 
 ### Operator Dashboard (DASH) — *differentiator*
+
 - [ ] **DASH-01**: Operator fleet-health dashboard: devices online/offline counts across tenants (NEW-READ aggregate)
 - [ ] **DASH-02**: Alert volume + recent alert trends
 - [ ] **DASH-03**: Ingestion lag / pipeline-health indicator
 
 ### Verification Debt (VER)
+
 - [ ] **VER-01**: Phase-02 (gateway state + sessions) retroactive `VERIFICATION.md` authored and passing
 
 ---
@@ -95,9 +107,9 @@
 |--------|-------|--------|
 | AUTH-01 | Phase 6 | Pending |
 | AUTH-02 | Phase 6 | Pending |
-| AUTH-03 | Phase 6 | Pending |
+| AUTH-03 | Phase 6 | Complete |
 | AUTH-04 | Phase 6 | Pending |
-| AUTH-05 | Phase 6 | Pending |
+| AUTH-05 | Phase 6 | Complete |
 | MGMT-01 | Phase 7 | Pending |
 | MGMT-02 | Phase 7 | Pending |
 | MGMT-03 | Phase 7 | Pending |

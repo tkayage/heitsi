@@ -51,10 +51,10 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. A user can log out, and expired/rotated tokens are handled (refresh + JWKS rotation) without a re-login storm
   5. Role-gated access (operator / tenant-admin / viewer) is enforced at the BFF via `RequireRole`
 
-**Plans**: 3 plans
+**Plans**: 1/3 plans executed
 **Wave 1**
 
-- [ ] 06-01-PLAN.md — Schema foundation: idp_org_map table, role-vocab reconciliation (00019), idp.sql queries + sqlc regen
+- [x] 06-01-PLAN.md — Schema foundation: idp_org_map table, role-vocab reconciliation (00019), idp.sql queries + sqlc regen
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -177,7 +177,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 3. CDC + Broker Plumbing | v1.0 | 2/2 | Complete | 2026-06-21 |
 | 4. First Consumer E2E | v1.0 | 5/5 | Complete | 2026-06-21 |
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
-| 6. OIDC / IdP Auth | v1.1 | 0/? | Not started | - |
+| 6. OIDC / IdP Auth | v1.1 | 1/3 | In Progress|  |
 | 7. Admin Write-Path API | v1.1 | 0/? | Not started | - |
 | 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |

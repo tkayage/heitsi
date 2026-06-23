@@ -2,14 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Integrations + Web Portals
-status: planning
-last_updated: "2026-06-23T09:30:00.000Z"
+current_phase: 06
+current_phase_name: OIDC / IdP Auth
+status: executing
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-06-23T18:23:27.607Z"
 last_activity: 2026-06-23
+last_activity_desc: Phase 06 execution started
 progress:
   total_phases: 8
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 3
+  completed_plans: 1
   percent: 0
 ---
 
@@ -20,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-23)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 6 — OIDC / IdP Auth (first v1.1 phase; unblocks both portals)
+**Current focus:** Phase 06 — OIDC / IdP Auth
 
 ## Current Position
 
-Phase: 6 — OIDC / IdP Auth (not started; roadmap drafted)
-Plan: —
-Status: Roadmap created — ready to plan Phase 6
-Last activity: 2026-06-23 — v1.1 roadmap created (Phases 6–13)
+Phase: 06 (OIDC / IdP Auth) — EXECUTING
+Plan: 2 of 3
+Status: Ready to execute
+Last activity: 2026-06-23 — Phase 06 execution started
 
 Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 
@@ -61,6 +65,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | 00–05 | 22 | - | - |
 
 *Updated after each plan completion*
+| Phase 06 P01 | 8 | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -77,6 +82,8 @@ Recent decisions affecting current work:
 - [Roadmap v1.1]: AI/ADAS (Phase 10) is gated on a golden-frame spike against a real MC105 ADAS/DSM frame before wiring `normalize.go`.
 - [Roadmap v1.1]: Geofences (Phase 12) is a full new write-path + consumer + portal-overlay slice; depends on the Phase 7 write-path pattern and the Phase 9 portal.
 - [Roadmap v1.1]: VER-01 (Phase-02 retroactive VERIFICATION.md) folded into Phase 13 alongside the operator dashboard (light carryover).
+- [Phase 06]: [06-01] email for UpsertUserBySub deferred to Plan 02: gateway.users.email is NOT NULL, caller must pass claim-derived email or sub fallback
+- [Phase 06]: [06-01] sqlc emits query methods on the concrete *Queries type; this project does not generate querier.go (no emit_interface in sqlc.yaml)
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -113,8 +120,8 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-23 — v1.1 roadmap created
-Stopped at: Roadmap drafted (Phases 6–13); traceability 43/43 requirements mapped
+Last session: 2026-06-23T18:23:27.600Z
+Stopped at: Completed 06-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
