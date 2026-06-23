@@ -93,4 +93,47 @@
 
 | REQ-ID | Phase | Status |
 |--------|-------|--------|
-| _(filled by roadmap)_ | | |
+| AUTH-01 | Phase 6 | Pending |
+| AUTH-02 | Phase 6 | Pending |
+| AUTH-03 | Phase 6 | Pending |
+| AUTH-04 | Phase 6 | Pending |
+| AUTH-05 | Phase 6 | Pending |
+| MGMT-01 | Phase 7 | Pending |
+| MGMT-02 | Phase 7 | Pending |
+| MGMT-03 | Phase 7 | Pending |
+| MGMT-04 | Phase 7 | Pending |
+| MGMT-05 | Phase 7 | Pending |
+| MGMT-06 | Phase 7 | Pending |
+| MGMT-07 | Phase 7 | Pending |
+| ADMIN-01 | Phase 8 | Pending |
+| ADMIN-02 | Phase 8 | Pending |
+| ADMIN-03 | Phase 8 | Pending |
+| ADMIN-04 | Phase 8 | Pending |
+| ADMIN-05 | Phase 8 | Pending |
+| ADMIN-06 | Phase 8 | Pending |
+| PORTAL-01 | Phase 9 | Pending |
+| PORTAL-02 | Phase 9 | Pending |
+| PORTAL-03 | Phase 9 | Pending |
+| PORTAL-04 | Phase 9 | Pending |
+| PORTAL-05 | Phase 9 | Pending |
+| PORTAL-06 | Phase 9 | Pending |
+| PORTAL-07 | Phase 9 | Pending |
+| SSE-01 | Phase 9 | Pending |
+| AIE-01 | Phase 10 | Pending |
+| AIE-02 | Phase 10 | Pending |
+| AIE-03 | Phase 10 | Pending |
+| AIE-04 | Phase 10 | Pending |
+| AIE-05 | Phase 10 | Pending |
+| NOTIF-01 | Phase 11 | Pending |
+| NOTIF-02 | Phase 11 | Pending |
+| NOTIF-03 | Phase 11 | Pending |
+| NOTIF-04 | Phase 11 | Pending |
+| NOTIF-05 | Phase 11 | Pending |
+| NOTIF-06 | Phase 11 | Pending |
+| GEO-01 | Phase 12 | Pending |
+| GEO-02 | Phase 12 | Pending |
+| GEO-03 | Phase 12 | Pending |
+| DASH-01 | Phase 13 | Pending |
+| DASH-02 | Phase 13 | Pending |
+| DASH-03 | Phase 13 | Pending |
+| VER-01 | Phase 13 | Pending |
