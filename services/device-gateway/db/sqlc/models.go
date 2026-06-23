@@ -201,6 +201,12 @@ type GatewayFleet struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type GatewayIdpOrgMap struct {
+	IdpOrgID  string             `json:"idp_org_id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type GatewayOutboxEvent struct {
 	ID            pgtype.UUID        `json:"id"`
 	AggregateType string             `json:"aggregate_type"`
@@ -224,6 +230,7 @@ type GatewayUser struct {
 	Email     string             `json:"email"`
 	Role      string             `json:"role"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	IdpSub    *string            `json:"idp_sub"`
 }
 
 type GatewayVehicle struct {
