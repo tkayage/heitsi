@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
@@ -90,8 +93,13 @@ func (a *OIDCAuthenticator) Authenticate(r *http.Request) (uuid.UUID, string, bo
 	role := mapRole(claims.ProjectRoles)
 
 	// (5) best-effort JIT provisioning keyed on sub. A provisioning error must NOT
-	// fail the request (it would 500 a read) — log and continue.
-	a.jitProvision(r.Context(), claims.Sub, tenantID, role)
+	// fail the request (it would 500 a read) — log and continue. The persistence
+	// runs on a detached, time-bounded context (WR-05): a client disconnect between
+	// verify and the upsert must not cancel the write mid-flight (the "best-effort"
+	// intent), and a slow gateway DB must not stall the request indefinitely.
+	jitCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	a.jitProvision(jitCtx, claims.Sub, tenantID, role)
 
 	return tenantID, role, true
 }
@@ -122,11 +130,19 @@ func (a *OIDCAuthenticator) lookupTenant(ctx context.Context, idpOrgID string) (
 }
 
 // jitProvision idempotently upserts a gateway.users row keyed on the IdP sub
-// (threat T-06-03). The id is a Go-minted UUIDv7 (D-06); email is NOT NULL in 00005
-// (Plan 01 SUMMARY note), so we pass the sub as the email fallback for now — a
-// claim-derived email is a later refinement. Errors are logged and swallowed:
-// provisioning must never 500 a read. Runs on the gateway schema (no RLS, D-09) via
-// sqlc.New(a.pool) with no per-tenant tx wrapper.
+// (threat T-06-03). The id is a Go-minted UUIDv7 (D-06). email is NOT NULL in 00005
+// and carries a UNIQUE (tenant_id, email) constraint, so the fallback MUST NOT be
+// the raw sub: a real human email or a dev row that happens to equal the incoming
+// sub would collide on (tenant_id, email) — a conflict the ON CONFLICT (idp_sub)
+// clause does not cover, so the INSERT would error and provisioning would silently
+// never succeed (WR-02). Deriving a synthetic, namespaced address (sub@idp.local)
+// keeps the value distinct from any claim-sourced email and unique per sub, so the
+// only conflict that can fire is the intended idp_sub one. A claim-sourced verified
+// email remains a later refinement. Errors are escalated (not swallowed silently)
+// with a non-secret correlation hint — a truncated SHA-256 of the sub, never the
+// sub or token itself (V8 / IN-02) — so the failure mode is diagnosable in prod.
+// Runs on the gateway schema (no RLS, D-09) via sqlc.New(a.pool) with no per-tenant
+// tx wrapper, on the detached/bounded context the caller supplies (WR-05).
 func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenantID uuid.UUID, role string) {
 	if sub == "" || role == "" || a.pool == nil {
 		// No usable identity/role to persist (or no pool configured) — the request
@@ -138,16 +154,32 @@ func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenant
 		a.logf().Error("jit provision: uuid mint failed", "err_class", "uuid")
 		return
 	}
-	subCopy := sub
 	if err := sqlc.New(a.pool).UpsertUserBySub(ctx, sqlc.UpsertUserBySubParams{
 		ID:       pgtype.UUID{Bytes: id, Valid: true},
 		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
-		Email:    sub, // NOT NULL fallback (Plan 01 SUMMARY); claim email is a later refinement.
-		Role:     role,
-		IdpSub:   &subCopy,
+		// Synthetic, sub-unique fallback that cannot collide with a real claim email
+		// on UNIQUE (tenant_id, email) (WR-02). Claim-sourced email is a later refinement.
+		Email:  sub + "@idp.local",
+		Role:   role,
+		IdpSub: &sub,
 	}); err != nil {
-		a.logf().Error("jit provision upsert failed (request continues)", "err_class", "db")
+		// Escalate to Warn (was a silently-swallowed Error) with a non-secret
+		// correlation hint so a persistently-failing JIT path is visible in prod
+		// (WR-02 / IN-02). subHash is a truncated SHA-256 — never the sub or token.
+		a.logf().Warn("jit provision upsert failed (request continues)",
+			"err_class", "db",
+			"sub_hash", subHash(sub),
+			"tenant_id", tenantID.String(),
+		)
 	}
+}
+
+// subHash returns a short, non-reversible correlation tag for an IdP sub: the first
+// 8 bytes of its SHA-256, hex-encoded. It lets operators correlate a repeatedly
+// failing JIT provision to ONE subject WITHOUT logging the sub itself (V8 / IN-02).
+func subHash(sub string) string {
+	sum := sha256.Sum256([]byte(sub))
+	return hex.EncodeToString(sum[:8])
 }
 
 // mapRole flattens Zitadel's nested project-roles claim (map[roleName]map[orgID]orgName)
