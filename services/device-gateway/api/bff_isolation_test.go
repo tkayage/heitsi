@@ -94,6 +94,87 @@ func TestBFFTenantIsolation(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, codeB, "tenant B must NOT read tenant A's row (RLS-hidden ⇒ 404)")
 }
 
+// TestBFFTenantIsolation_OIDC is the real-token isolation proof (AUTH-03 / threats
+// T-06-04/05/06): the SAME two-tenant testcontainers scaffold, but driven through
+// the OIDCAuthenticator with REAL minted tokens (Authorization: Bearer …, never the
+// X-Tenant-ID/X-Role dev headers). Tenant A's token (carrying orgA, mapped via
+// gateway.idp_org_map → tenant A) reads A's row (200); the SAME vehicle id under
+// tenant B's orgB token is RLS-hidden (404); a validly-signed token whose org has
+// NO idp_org_map row is tenant-less and fails closed (403/404). The read pool is the
+// non-owner heitsi_app role, so FORCE RLS is genuinely exercised.
+func TestBFFTenantIsolation_OIDC(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping container-backed BFF isolation test in -short mode")
+	}
+	ctx := context.Background()
+
+	adminDSN, appDSN := testsupport.StartPostgres(t)
+	testsupport.Migrate(t, ctx, adminDSN)
+
+	adminPool, err := pgxpool.New(ctx, adminDSN)
+	require.NoError(t, err)
+	defer adminPool.Close()
+	appPool, err := pgxpool.New(ctx, appDSN)
+	require.NoError(t, err)
+	defer appPool.Close()
+
+	tA := uuid.Must(uuid.NewV7())
+	tB := uuid.Must(uuid.NewV7())
+	vehA := seedBFFLocation(t, ctx, adminPool, appPool, tA, "MC105-OIDC-ISO-A")
+	_ = seedBFFLocation(t, ctx, adminPool, appPool, tB, "MC105-OIDC-ISO-B")
+
+	// Seed the authoritative org->tenant bindings (owner pool, gateway schema, no RLS).
+	const orgA, orgB = "org-A-oidc", "org-B-oidc"
+	_, err = adminPool.Exec(ctx,
+		"INSERT INTO gateway.idp_org_map (idp_org_id, tenant_id) VALUES ($1, $2), ($3, $4)",
+		orgA, tA, orgB, tB)
+	require.NoError(t, err)
+
+	// Build the mobile BFF Handler behind the REAL OIDCAuthenticator + mock IdP.
+	idp := newMockIDP(t)
+	h := Handler(&HandlerConfig{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Pool:          appPool,
+		RouteSet:      RouteSetMobile,
+		Authenticator: NewOIDCAuthenticator(idp.verifier(t), appPool, slog.New(slog.NewTextHandler(io.Discard, nil))),
+	})
+
+	// get issues GET /vehicles/{id}/location with a Bearer token for the given org.
+	// The mobile route admits tenant-admin|operator, so the token carries operator.
+	get := func(org string, vehicle uuid.UUID) (int, uuid.UUID) {
+		token := idp.mintToken(t, mintOptions{
+			sub:             "user-" + org,
+			resourceOwnerID: org,
+			projectRoles:    map[string]any{"operator": map[string]any{org: "Org"}},
+		})
+		req := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehicle.String()+"/location", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var body sqlc.ReadModelVehicleLatestLocation
+		if rec.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			return rec.Code, uuid.UUID(body.TenantID.Bytes)
+		}
+		return rec.Code, uuid.Nil
+	}
+
+	// Positive: tenant A's token reads its own vehicle's location.
+	codeA, ownerA := get(orgA, vehA)
+	require.Equal(t, http.StatusOK, codeA, "tenant A's token must read its own location row")
+	require.Equal(t, tA, ownerA, "the returned row must belong to tenant A")
+
+	// Negative (core): tenant B's token requests tenant A's vehicle id → 404 (RLS).
+	codeB, _ := get(orgB, vehA)
+	require.Equal(t, http.StatusNotFound, codeB, "tenant B's token must NOT read tenant A's row (RLS-hidden ⇒ 404)")
+
+	// Fail-closed: a validly-signed token whose org has no idp_org_map row is
+	// tenant-less → RequireRole/handler denies (403/404), never a cross-tenant read.
+	codeUnmapped, _ := get("org-UNMAPPED", vehA)
+	require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, codeUnmapped,
+		"an unmapped org must fail closed (tenant-less ⇒ 403/404), never read another tenant's row")
+}
+
 // seedBFFLocation creates a tenant + device (owner pool, gateway schema) and one
 // read_model.vehicle_latest_location row under the tenant's WithTenant context
 // (app pool, so the FORCE-RLS WITH CHECK admits it). Returns the vehicle id.

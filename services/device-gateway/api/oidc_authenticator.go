@@ -103,7 +103,9 @@ func (a *OIDCAuthenticator) Authenticate(r *http.Request) (uuid.UUID, string, bo
 // non-tenant-scoped
 // exception). A zero-row result (pgx.ErrNoRows) is the fail-closed signal.
 func (a *OIDCAuthenticator) lookupTenant(ctx context.Context, idpOrgID string) (uuid.UUID, bool) {
-	if idpOrgID == "" {
+	if idpOrgID == "" || a.pool == nil {
+		// An empty org claim or a misconfigured (nil) pool fails closed rather than
+		// panicking — a valid token must never resolve a tenant without a real lookup.
 		return uuid.Nil, false
 	}
 	row, err := sqlc.New(a.pool).GetTenantByIdpOrg(ctx, idpOrgID)
@@ -126,9 +128,9 @@ func (a *OIDCAuthenticator) lookupTenant(ctx context.Context, idpOrgID string) (
 // provisioning must never 500 a read. Runs on the gateway schema (no RLS, D-09) via
 // sqlc.New(a.pool) with no per-tenant tx wrapper.
 func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenantID uuid.UUID, role string) {
-	if sub == "" || role == "" {
-		// No usable identity/role to persist — the request still proceeds; the role
-		// (possibly "") is gated by RequireRole downstream.
+	if sub == "" || role == "" || a.pool == nil {
+		// No usable identity/role to persist (or no pool configured) — the request
+		// still proceeds; the role (possibly "") is gated by RequireRole downstream.
 		return
 	}
 	id, err := uuid.NewV7()

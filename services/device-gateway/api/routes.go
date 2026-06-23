@@ -36,6 +36,11 @@ type HandlerConfig struct {
 	// RouteSetGateway, so the existing gateway HTTP server keeps today's full set
 	// with no change.
 	RouteSet RouteSet
+	// Authenticator is the pluggable identity seam TenantContext delegates to
+	// (BFF-02). A nil value defaults to HeaderAuthenticator{} so existing tests and
+	// the dev header seam are unaffected; a cmd/*-bff main wires the real
+	// OIDCAuthenticator here (06-02/06-03) WITHOUT any other change to the chain.
+	Authenticator Authenticator
 }
 
 // RouteSet names a per-binary route subset Handler mounts (BFF-01). It is the
@@ -153,10 +158,15 @@ func healthRouter(config *HandlerConfig) http.Handler {
 func mountGlobalMiddleware(r chi.Router, config *HandlerConfig) {
 	r.Use(correlationMiddleware(config.Logger))
 	// TenantContext now delegates identity resolution to an Authenticator
-	// (BFF-02). Phase 0/5 wires the HeaderAuthenticator (the X-Tenant-ID/X-Role
-	// dev seam); a real OIDCAuthenticator drops in here later with no other
-	// change. The seam stays UNAUTHENTICATED (T-00-09) until an IdP is wired.
-	r.Use(TenantContext(HeaderAuthenticator{}))
+	// (BFF-02). It resolves config.Authenticator, defaulting to the unauthenticated
+	// HeaderAuthenticator dev seam (the X-Tenant-ID/X-Role headers) when nil so
+	// existing tests/dev are unaffected; a cmd/*-bff wires the real OIDCAuthenticator
+	// (06-02/06-03), which drops in here with no other change to the chain.
+	auth := config.Authenticator
+	if auth == nil {
+		auth = HeaderAuthenticator{}
+	}
+	r.Use(TenantContext(auth))
 }
 
 // mountProtectedRoutes wires the role-gated route group. It establishes the
