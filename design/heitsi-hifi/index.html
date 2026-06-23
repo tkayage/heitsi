@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Heitsi — Hi-Fi Prototype</title>
+<link rel="stylesheet" href="hifi-styles.css" />
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#0a0c0f; }
+  *{ -webkit-tap-highlight-color:transparent; }
+  #app{ display:flex; flex-direction:column; height:100vh; overflow:hidden;
+    font-family:'Manrope', system-ui, sans-serif; }
+
+  /* ---- prototype chrome (tool, not product) ---- */
+  .proto-chrome{ height:54px; flex:0 0 54px; display:flex; align-items:center; gap:14px; padding:0 16px;
+    background:#fff; border-bottom:1px solid #e8eaee; position:relative; z-index:60; }
+  [data-theme="dark"] .proto-chrome{ background:#0d0f13; border-bottom-color:#222731; }
+  .pc-brand{ display:flex; align-items:center; gap:9px; }
+  .pc-logo{ width:28px; height:28px; border-radius:8px; background:linear-gradient(140deg,#3b82f6,#2563eb);
+    display:flex; align-items:center; justify-content:center; box-shadow:0 2px 8px -2px rgba(37,99,235,.5); }
+  .pc-name{ font-size:14.5px; font-weight:800; letter-spacing:-.02em; color:#0c1322; }
+  [data-theme="dark"] .pc-name{ color:#eef1f6; }
+  .pc-tag{ font-size:10px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:#9aa2b1;
+    border:1px solid #e8eaee; border-radius:5px; padding:2px 6px; }
+  [data-theme="dark"] .pc-tag{ color:#6b7480; border-color:#2e3440; }
+
+  .pc-switch{ display:flex; gap:3px; padding:3px; background:#f1f4f8; border:1px solid #e8eaee; border-radius:10px;
+    margin:0 auto; }
+  [data-theme="dark"] .pc-switch{ background:#181c23; border-color:#262b34; }
+  .pc-switch button{ display:flex; align-items:center; gap:8px; border:none; background:transparent; cursor:pointer;
+    font-family:inherit; font-size:13px; font-weight:600; color:#6b7488; padding:7px 15px; border-radius:7px; transition:.14s; white-space:nowrap; }
+  [data-theme="dark"] .pc-switch button{ color:#828c9d; }
+  .pc-switch button.on{ background:#fff; color:#0c1322; box-shadow:0 1px 3px rgba(15,23,42,.1); }
+  [data-theme="dark"] .pc-switch button.on{ background:#262b34; color:#eef1f6; }
+
+  .pc-right{ display:flex; align-items:center; gap:8px; }
+  .pc-icobtn{ width:36px; height:36px; border-radius:9px; border:1px solid #e8eaee; background:#fff; color:#475066;
+    display:flex; align-items:center; justify-content:center; cursor:pointer; transition:.14s; }
+  .pc-icobtn:hover{ background:#f8fafc; }
+  [data-theme="dark"] .pc-icobtn{ background:#14171d; border-color:#2e3440; color:#a9b2c2; }
+  [data-theme="dark"] .pc-icobtn:hover{ background:#1e222b; }
+
+  .stage{ flex:1; min-height:0; position:relative; overflow:hidden; }
+
+  /* empty-state for screens outside the flagship set */
+  .hs .empty{ height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; }
+  .hs .empty .ei{ width:58px; height:58px; border-radius:16px; background:var(--surface); border:1px solid var(--border);
+    display:flex; align-items:center; justify-content:center; color:var(--text-3); box-shadow:var(--sh-sm); }
+  .hs .empty h3{ margin:0; font-size:16px; font-weight:700; }
+  .hs .empty p{ margin:0; font-size:13px; color:var(--text-3); max-width:330px; }
+</style>
+<template id="__bundler_thumbnail">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect width="100" height="100" rx="22" fill="#2563eb"/>
+    <path d="M50 24 70 34v22a4 4 0 0 1-2 3.5L50 70 32 59.5A4 4 0 0 1 30 56V34l20-10Z" fill="none" stroke="#fff" stroke-width="4.5" stroke-linejoin="round" opacity="0.5"/>
+    <circle cx="50" cy="47" r="7" fill="#fff"/>
+    <path d="M50 47 64 38" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+  </svg>
+</template>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="tweaks-panel.jsx"></script>
+<script type="text/babel" src="hifi-kit.jsx"></script>
+<script type="text/babel" src="hifi-actions.jsx"></script>
+<script type="text/babel" src="hifi-admin.jsx"></script>
+<script type="text/babel" src="hifi-onboard.jsx"></script>
+<script type="text/babel" src="hifi-admin2.jsx"></script>
+<script type="text/babel" src="hifi-admin3.jsx"></script>
+<script type="text/babel" src="hifi-admin4.jsx"></script>
+<script type="text/babel" src="hifi-customer.jsx"></script>
+<script type="text/babel" src="hifi-customer2.jsx"></script>
+<script type="text/babel" src="hifi-customer3.jsx"></script>
+<script type="text/babel" src="hifi-mobile.jsx"></script>
+<script type="text/babel" src="hifi-mobile2.jsx"></script>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect } = React;
+
+const ACCENTS = {
+  '#2563eb': { l:{a:'#2563eb',h:'#1d4ed8',p:'#1e40af',s:'#eef4ff',s2:'#e0ebff',b:'#cadcff',r:'rgba(37,99,235,.28)'},
+            d:{a:'#5b8bff',h:'#7aa0ff',p:'#a3bcff',s:'rgba(91,139,255,.13)',s2:'rgba(91,139,255,.20)',b:'rgba(91,139,255,.34)',r:'rgba(91,139,255,.36)'} },
+  '#0d9488': { l:{a:'#0d9488',h:'#0f766e',p:'#115e59',s:'#e2f5f3',s2:'#c8ece8',b:'#a7e0d9',r:'rgba(13,148,136,.26)'},
+            d:{a:'#2dd4bf',h:'#5fe0d0',p:'#8fece0',s:'rgba(45,212,191,.13)',s2:'rgba(45,212,191,.2)',b:'rgba(45,212,191,.34)',r:'rgba(45,212,191,.34)'} },
+  '#4f46e5': { l:{a:'#4f46e5',h:'#4338ca',p:'#3730a3',s:'#eef0ff',s2:'#e0e3ff',b:'#cdd1fb',r:'rgba(79,70,229,.28)'},
+            d:{a:'#8b87ff',h:'#a6a3ff',p:'#c3c1ff',s:'rgba(139,135,255,.14)',s2:'rgba(139,135,255,.22)',b:'rgba(139,135,255,.34)',r:'rgba(139,135,255,.36)'} },
+  '#ea580c': { l:{a:'#ea580c',h:'#c2410c',p:'#9a3412',s:'#fff1e8',s2:'#ffe2d1',b:'#fcccae',r:'rgba(234,88,12,.26)'},
+            d:{a:'#ff8a4c',h:'#ffa775',p:'#ffc09e',s:'rgba(255,138,76,.14)',s2:'rgba(255,138,76,.22)',b:'rgba(255,138,76,.34)',r:'rgba(255,138,76,.34)'} },
+  '#16a34a': { l:{a:'#16a34a',h:'#15803d',p:'#166534',s:'#e8f7ed',s2:'#cdeed7',b:'#a7e0b9',r:'rgba(22,163,74,.26)'},
+            d:{a:'#34c46a',h:'#5fd488',p:'#8fe0aa',s:'rgba(52,196,106,.14)',s2:'rgba(52,196,106,.22)',b:'rgba(52,196,106,.34)',r:'rgba(52,196,106,.34)'} },
+};
+
+function buildVars(t) {
+  const A = ACCENTS[t.accent] || ACCENTS['#2563eb'];
+  let css = `.hs{--accent:${A.l.a};--accent-h:${A.l.h};--accent-press:${A.l.p};--accent-soft:${A.l.s};--accent-soft-2:${A.l.s2};--accent-border:${A.l.b};--ring:${A.l.r};--on-accent:#fff;}`;
+  css += `.hs[data-theme="dark"]{--accent:${A.d.a};--accent-h:${A.d.h};--accent-press:${A.d.p};--accent-soft:${A.d.s};--accent-soft-2:${A.d.s2};--accent-border:${A.d.b};--ring:${A.d.r};--on-accent:#0a0c0f;}`;
+  if (t.radius === 'sharp') css += `.hs{--r-xs:3px;--r-sm:4px;--r-md:5px;--r-lg:7px;--r-xl:9px;--r-2xl:11px;}`;
+  if (t.radius === 'round') css += `.hs{--r-xs:11px;--r-sm:14px;--r-md:18px;--r-lg:20px;--r-xl:26px;--r-2xl:30px;}`;
+  if (t.density === 'compact') css += `.hs .content{padding:16px;}.hs .stat{padding:12px 13px;gap:8px;}.hs .stat .val{font-size:23px;}.hs .table td{padding:9px 14px;}.hs .table th{padding:8px 14px;}`;
+  if (t.density === 'comfy') css += `.hs .content{padding:34px;}.hs .stat{padding:20px 22px;}.hs .table td{padding:16px;}`;
+  return css;
+}
+
+const PCIco = ({ n, s = 18 }) => <Ico n={n} s={s} />;
+
+const EmptyScreen = ({ name, icon }) => (
+  <div className="empty">
+    <div className="ei"><Ico n={icon || 'layers'} s={26} /></div>
+    <div>
+      <h3>{name}</h3>
+      <p>This screen sits outside the flagship prototype set. The visual system here applies to it too — say the word and I'll build it out in full.</p>
+    </div>
+  </div>
+);
+
+const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+  "accent": "#0d9488",
+  "dark": false,
+  "radius": "soft",
+  "density": "compact"
+}/*EDITMODE-END*/;
+
+function App() {
+  const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const theme = t.dark ? 'dark' : 'light';
+  const [surface, setSurface] = useState('admin');
+  const [adminScreen, setAdminScreen] = useState('Dashboard');
+  const [custScreen, setCustScreen] = useState('Dashboard');
+  const [onboarding, setOnboarding] = useState(false);
+  const startOnboard = () => { setSurface('admin'); setOnboarding(true); };
+
+  useEffect(() => {
+    const h = (e) => {
+      const d = e.detail || {};
+      if (d.onboard) { setSurface('admin'); setOnboarding(true); return; }
+      if (d.surface) setSurface(d.surface);
+      if (d.adminScreen) { setSurface('admin'); setOnboarding(false); setAdminScreen(d.adminScreen); }
+      if (d.custScreen) { setSurface('customer'); setCustScreen(d.custScreen); }
+    };
+    window.addEventListener('hs:nav', h);
+    return () => window.removeEventListener('hs:nav', h);
+  }, []);
+
+  useEffect(() => {
+    let el = document.getElementById('hs-tweak-vars');
+    if (!el) { el = document.createElement('style'); el.id = 'hs-tweak-vars'; document.head.appendChild(el); }
+    el.textContent = buildVars(t);
+  }, [t.accent, t.dark, t.radius, t.density]);
+
+  const toggleTheme = () => setTweak('dark', !t.dark);
+
+  const SURFACES = [
+    { v: 'admin', lab: 'Admin Portal', icon: 'devices' },
+    { v: 'customer', lab: 'Customer Portal', icon: 'truck' },
+    { v: 'mobile', lab: 'Mobile', icon: 'phone' },
+  ];
+
+  let body;
+  if (surface === 'admin') {
+    const A = {
+      'Dashboard': <AdminDashboard onOpenDevices={() => setAdminScreen('Devices')} />,
+      'Customers': <AdminCustomers />,
+      'Fleets': <AdminFleets />,
+      'Vehicles': <AdminVehicles />,
+      'Devices': <AdminDevices onOnboard={startOnboard} />,
+      'Subscriptions': <AdminSubscriptions />,
+      'Firmware': <AdminFirmware />,
+      'Alerts': <AdminAlerts />,
+      'Users & Roles': <AdminUsers />,
+      'Audit Logs': <AdminAudit />,
+      'Settings': <AdminSettings />,
+    };
+    body = (
+      <AdminShell active={onboarding ? 'Devices' : adminScreen} onNav={(s) => { setOnboarding(false); setAdminScreen(s); }} theme={theme} onTheme={toggleTheme}
+        title={onboarding ? 'Onboard device' : adminScreen} crumb={onboarding ? 'Heitsi · Devices · Onboard' : 'Heitsi · ' + adminScreen}
+        actions={!onboarding && adminScreen === 'Dashboard' ? <Btn kind="pri" icon="plus" onClick={startOnboard}>Onboard device</Btn> : null}>
+        {onboarding
+          ? <AdminOnboarding onClose={() => setOnboarding(false)} onDone={() => { setOnboarding(false); setAdminScreen('Devices'); }} />
+          : (A[adminScreen] || <EmptyScreen name={adminScreen} icon="layers" />)}
+      </AdminShell>
+    );
+  } else if (surface === 'customer') {
+    const C = {
+      'Dashboard': <CustDashboard theme={theme} />,
+      'Map': <CustMap theme={theme} />,
+      'Vehicles': <CustVehicles theme={theme} />,
+      'Live Video': <CustLiveVideo />,
+      'Playback': <CustPlayback />,
+      'Alerts': <CustAlerts />,
+      'Drivers': <CustDrivers />,
+      'Reports': <CustReports />,
+    };
+    body = (
+      <CustomerShell active={custScreen} onNav={setCustScreen} theme={theme} onTheme={toggleTheme}>
+        {C[custScreen] || <div className="hs" data-theme={theme} style={{ height: '100%' }}><EmptyScreen name={custScreen} icon="layers" /></div>}
+      </CustomerShell>
+    );
+  } else {
+    body = (
+      <div className="hs" data-theme={theme} style={{ width: '100%', height: '100%' }}>
+        <MobileApp theme={theme} />
+      </div>
+    );
+  }
+
+  return (
+    <div id="app" data-theme={theme}>
+      <div className="proto-chrome">
+        <div className="pc-brand">
+          <div className="pc-logo"><HeitsiMark s={15} /></div>
+          <span className="pc-name">Heitsi</span>
+          <span className="pc-tag">Hi-Fi Prototype</span>
+        </div>
+        <div className="pc-switch">
+          {SURFACES.map((s) => (
+            <button key={s.v} className={surface === s.v ? 'on' : ''} onClick={() => setSurface(s.v)}>
+              <PCIco n={s.icon} s={15} />{s.lab}
+            </button>
+          ))}
+        </div>
+        <div className="pc-right">
+          <button className="pc-icobtn" onClick={toggleTheme} title="Toggle theme"><PCIco n={theme === 'dark' ? 'sun' : 'moon'} s={17} /></button>
+        </div>
+      </div>
+
+      <div className="stage">{body}</div>
+
+      <TweaksPanel>
+        <TweakSection label="Brand" />
+        <TweakColor label="Accent" value={t.accent}
+          options={['#2563eb', '#0d9488', '#4f46e5', '#ea580c', '#16a34a']}
+          onChange={(v) => setTweak('accent', v)} />
+        <TweakSection label="Appearance" />
+        <TweakToggle label="Dark mode" value={t.dark} onChange={(v) => setTweak('dark', v)} />
+        <TweakRadio label="Corners" value={t.radius} options={['sharp', 'soft', 'round']} onChange={(v) => setTweak('radius', v)} />
+        <TweakRadio label="Density" value={t.density} options={['compact', 'regular', 'comfy']} onChange={(v) => setTweak('density', v)} />
+      </TweaksPanel>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
