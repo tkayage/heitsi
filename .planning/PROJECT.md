@@ -22,7 +22,7 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 **Target features:**
 - AI/ADAS-DMS alarm ingestion — wire the deferred `alert_source` seam to a settled AI-event source
 - Real OIDC/IdP auth (Keycloak/Zitadel) behind the existing pluggable `Authenticator`
-- Real email/SMS providers (SMTP/SendGrid + Twilio) — promote off the LogSender default
+- Real notification providers behind the pluggable `Sender` — AWS SES (email), Infobip (SMS + WhatsApp), Firebase Cloud Messaging (push, new channel); supersedes the v1.0 go-mail/twilio-go stubs and promotes WhatsApp from its v1.0 "later" status
 - SvelteKit admin portal — manage customers, fleets, vehicles, devices, subscriptions (admin BFF, command-write)
 - SvelteKit customer portal — live tracking map, route/trip history, alerts + ack, device health, entitlements (customer BFF)
 - Phase-02 retroactive VERIFICATION.md (close the v1.0 verification gap)
