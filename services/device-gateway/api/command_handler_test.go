@@ -60,7 +60,7 @@ func TestCreateCommand(t *testing.T) {
 	devPath := "/devices/" + deviceID.String() + "/commands"
 
 	// --- Positive: admin writes a control command ---
-	res := doPostBody(t, router, tenantID, "admin", devPath, `{"command_type":"engine_cut","command_payload":{"x":1}}`)
+	res := doPostBody(t, router, tenantID, "tenant-admin", devPath, `{"command_type":"engine_cut","command_payload":{"x":1}}`)
 	require.Equal(t, http.StatusCreated, res.code, "admin command write returns 201")
 
 	// One pending command row + one outbox row (device.command.created) for this tenant.
@@ -84,7 +84,7 @@ func TestCreateCommand(t *testing.T) {
 	require.Equal(t, 1, outboxCount, "command + outbox committed in one tx (CDC spine)")
 
 	// --- Video skeleton command is accepted (CMD-04 — persisted as a skeleton row) ---
-	resVideo := doPostBody(t, router, tenantID, "admin", devPath, `{"command_type":"video_start","command_payload":{}}`)
+	resVideo := doPostBody(t, router, tenantID, "tenant-admin", devPath, `{"command_type":"video_start","command_payload":{}}`)
 	require.Equal(t, http.StatusCreated, resVideo.code, "video command is persisted as a skeleton row")
 
 	// --- Negative: operator is not allowed to write commands (admin-gated, V4) ---
@@ -92,15 +92,15 @@ func TestCreateCommand(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, resForbidden.code, "operator cannot write commands (admin-gated)")
 
 	// --- Negative: a bad device uuid is 400 (never interpolated) ---
-	resBadUUID := doPostBody(t, router, tenantID, "admin", "/devices/not-a-uuid/commands", `{"command_type":"engine_cut"}`)
+	resBadUUID := doPostBody(t, router, tenantID, "tenant-admin", "/devices/not-a-uuid/commands", `{"command_type":"engine_cut"}`)
 	require.Equal(t, http.StatusBadRequest, resBadUUID.code)
 
 	// --- Negative: an unknown command_type is rejected by the allow-list (V5) ---
-	resBadType := doPostBody(t, router, tenantID, "admin", devPath, `{"command_type":"rm_rf_slash"}`)
+	resBadType := doPostBody(t, router, tenantID, "tenant-admin", devPath, `{"command_type":"rm_rf_slash"}`)
 	require.Equal(t, http.StatusBadRequest, resBadType.code, "unknown command_type rejected by allow-list")
 
 	// --- Negative: an oversized payload is rejected (V5 size cap) ---
 	big := `{"command_type":"engine_cut","command_payload":{"blob":"` + string(bytes.Repeat([]byte("a"), 70000)) + `"}}`
-	resBig := doPostBody(t, router, tenantID, "admin", devPath, big)
+	resBig := doPostBody(t, router, tenantID, "tenant-admin", devPath, big)
 	require.Equal(t, http.StatusBadRequest, resBig.code, "oversized command_payload rejected (V5)")
 }

@@ -11,16 +11,18 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestRequireRole proves the thin RBAC gate (TEN-03 / threat T-00-08): a request
-// whose context carries an allowed role passes (200); a disallowed role and a
-// missing role are both rejected (403). The missing-role case is the critical
-// elevation-of-privilege guard.
+// TestRequireRole proves the thin RBAC gate (TEN-03 / threat T-00-08) under the
+// AUTH-05 operator|tenant-admin|viewer vocabulary: a request whose context carries
+// an allowed role passes (200); a disallowed role (operator/viewer on an admin-only
+// gate, or the RETIRED "admin" string), and a missing role, are all rejected (403).
+// The missing-role and retired-vocab cases are the critical elevation-of-privilege
+// guards.
 func TestRequireRole(t *testing.T) {
 	// ok is the protected handler; it only runs if RequireRole admits the request.
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	guarded := RequireRole("admin")(ok)
+	guarded := RequireRole("tenant-admin")(ok)
 
 	cases := []struct {
 		name     string
@@ -28,8 +30,10 @@ func TestRequireRole(t *testing.T) {
 		hasRole  bool
 		wantCode int
 	}{
-		{name: "admin passes", role: "admin", hasRole: true, wantCode: http.StatusOK},
+		{name: "tenant-admin passes", role: "tenant-admin", hasRole: true, wantCode: http.StatusOK},
+		{name: "operator rejected on admin-only gate", role: "operator", hasRole: true, wantCode: http.StatusForbidden},
 		{name: "viewer rejected", role: "viewer", hasRole: true, wantCode: http.StatusForbidden},
+		{name: "retired admin role rejected", role: "admin", hasRole: true, wantCode: http.StatusForbidden},
 		{name: "missing role rejected", hasRole: false, wantCode: http.StatusForbidden},
 	}
 	for _, tc := range cases {
@@ -94,11 +98,11 @@ func TestTenantContext(t *testing.T) {
 		})
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set(tenantHeader, uuid.Must(uuid.NewV7()).String())
-		req.Header.Set(roleHeader, "admin")
+		req.Header.Set(roleHeader, "tenant-admin")
 		TenantContext(HeaderAuthenticator{})(next).ServeHTTP(httptest.NewRecorder(), req)
 
-		if !gotOK || gotRole != "admin" {
-			t.Fatalf("role from context: got %q (ok=%v), want admin", gotRole, gotOK)
+		if !gotOK || gotRole != "tenant-admin" {
+			t.Fatalf("role from context: got %q (ok=%v), want tenant-admin", gotRole, gotOK)
 		}
 	})
 }
@@ -114,7 +118,7 @@ func TestHeaderAuthenticator(t *testing.T) {
 	t.Run("valid headers resolve", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set(tenantHeader, wantTenant.String())
-		req.Header.Set(roleHeader, "admin")
+		req.Header.Set(roleHeader, "tenant-admin")
 		id, role, ok := auth.Authenticate(req)
 		if !ok {
 			t.Fatal("expected ok=true for valid headers")
@@ -122,14 +126,14 @@ func TestHeaderAuthenticator(t *testing.T) {
 		if id != wantTenant {
 			t.Fatalf("tenant id: got %s, want %s", id, wantTenant)
 		}
-		if role != "admin" {
-			t.Fatalf("role: got %q, want admin", role)
+		if role != "tenant-admin" {
+			t.Fatalf("role: got %q, want tenant-admin", role)
 		}
 	})
 
 	t.Run("absent tenant header yields ok=false", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Header.Set(roleHeader, "admin")
+		req.Header.Set(roleHeader, "tenant-admin")
 		if _, _, ok := auth.Authenticate(req); ok {
 			t.Fatal("expected ok=false when X-Tenant-ID absent")
 		}
@@ -218,7 +222,8 @@ func TestCorrelationHeader(t *testing.T) {
 
 // TestRequireRoleThroughRouter proves the role gate is wired into the full
 // Handler: with no role context the protected /admin/ping route returns 403,
-// and with an admin role (via the X-Role seam header) it returns 200.
+// and with a tenant-admin role (via the X-Role seam header) it returns 200 — the
+// /admin/ping gate is RequireRole("tenant-admin") under the AUTH-05 vocabulary.
 func TestRequireRoleThroughRouter(t *testing.T) {
 	srv := Handler(&HandlerConfig{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -234,14 +239,14 @@ func TestRequireRoleThroughRouter(t *testing.T) {
 		}
 	})
 
-	t.Run("admin role passes", func(t *testing.T) {
+	t.Run("tenant-admin role passes", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/ping", nil)
 		// The role seam is now tenant-scoped: HeaderAuthenticator resolves a role
 		// only alongside a valid tenant (a role without a tenant is meaningless —
-		// RequireRole's own doc). Set both X-* headers so the admin identity is
-		// well-formed, as a real caller always carries both.
+		// RequireRole's own doc). Set both X-* headers so the tenant-admin identity
+		// is well-formed, as a real caller always carries both.
 		req.Header.Set(tenantHeader, uuid.Must(uuid.NewV7()).String())
-		req.Header.Set(roleHeader, "admin")
+		req.Header.Set(roleHeader, "tenant-admin")
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {

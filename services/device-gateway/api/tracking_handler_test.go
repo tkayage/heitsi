@@ -99,7 +99,7 @@ func TestTrackingReadAPIs(t *testing.T) {
 	// A missing tenant context (no X-Tenant-ID) is forbidden.
 	noTenant := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehA.String()+"/location", nil)
-	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-Role", "tenant-admin")
 	router.ServeHTTP(noTenant, req)
 	require.Equal(t, http.StatusForbidden, noTenant.Code, "no tenant context → forbidden")
 
@@ -175,7 +175,7 @@ func doJSON(t *testing.T, router http.Handler, tenantID uuid.UUID, path string) 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("X-Tenant-ID", tenantID.String())
-	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-Role", "tenant-admin")
 	router.ServeHTTP(rec, req)
 	return jsonResp{code: rec.Code, body: rec.Body.Bytes()}
 }

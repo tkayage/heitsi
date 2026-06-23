@@ -71,7 +71,7 @@ func TestBFFTenantIsolation(t *testing.T) {
 	get := func(who, vehicle uuid.UUID) (int, uuid.UUID) {
 		req := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehicle.String()+"/location", nil)
 		req.Header.Set(tenantHeader, who.String())
-		req.Header.Set(roleHeader, "admin")
+		req.Header.Set(roleHeader, "tenant-admin")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		var body sqlc.ReadModelVehicleLatestLocation

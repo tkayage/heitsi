@@ -73,7 +73,7 @@ func TestAlertReadAPIs(t *testing.T) {
 	// No tenant context → forbidden.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/alerts", nil)
-	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-Role", "tenant-admin")
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code, "no tenant context → forbidden")
 }
@@ -168,7 +168,7 @@ func doPost(t *testing.T, router http.Handler, tenantID uuid.UUID, path string) 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, nil)
 	req.Header.Set("X-Tenant-ID", tenantID.String())
-	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-Role", "tenant-admin")
 	router.ServeHTTP(rec, req)
 	return jsonResp{code: rec.Code, body: rec.Body.Bytes()}
 }

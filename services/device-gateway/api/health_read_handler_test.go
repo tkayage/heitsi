@@ -82,7 +82,7 @@ func TestHealthReadAPI(t *testing.T) {
 	// No tenant context → forbidden.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/devices/"+deviceA.String()+"/health", nil)
-	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-Role", "tenant-admin")
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code, "no tenant context → forbidden")
 }

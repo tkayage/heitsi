@@ -117,7 +117,7 @@ func mountAdminRoutes(r chi.Router, config *HandlerConfig) {
 
 // mountCustomerRoutes wires the customer BFF surface (BFF-01): their fleet's
 // tracking, alerts, device-health, and entitlement views — read models ONLY,
-// read-only (no command-write). Each group is RequireRole("admin","operator")
+// read-only (no command-write). Each group is RequireRole("tenant-admin","operator")
 // and reads under WithTenant + FORCE RLS via the reused read-model handlers.
 func mountCustomerRoutes(r chi.Router, config *HandlerConfig) {
 	mountTrackingRoutes(r, config)
@@ -134,9 +134,9 @@ func mountCustomerRoutes(r chi.Router, config *HandlerConfig) {
 // + FORCE RLS via the reused read-model handlers.
 func mountMobileRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		// admin and operator may read on mobile; the gate proves access-control
+		// tenant-admin and operator may read on mobile; the gate proves access-control
 		// wiring (TEN-03), trust deferred to the Authenticator seam (05-04).
-		r.Use(RequireRole("admin", "operator"))
+		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/vehicles/{id}/location", config.VehicleLocation)
 		r.Get("/alerts", config.ListAlerts)
 	})
@@ -174,7 +174,7 @@ func mountGlobalMiddleware(r chi.Router, config *HandlerConfig) {
 // tests; real business routes arrive in later phases following this shape.
 func mountProtectedRoutes(r chi.Router) {
 	r.Group(func(r chi.Router) {
-		r.Use(RequireRole("admin"))
+		r.Use(RequireRole("tenant-admin"))
 		r.Get("/admin/ping", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "admin-ok"})
 		})
@@ -188,9 +188,9 @@ func mountProtectedRoutes(r chi.Router) {
 // for both the gateway HTTP server and the dedicated cmd/bff read binary.
 func mountTrackingRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		// admin and operator may read tracking; the gate proves access-control
+		// tenant-admin and operator may read tracking; the gate proves access-control
 		// wiring (TEN-03). Trust in the role/tenant seam is deferred to Phase 5.
-		r.Use(RequireRole("admin", "operator"))
+		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/vehicles/{id}/location", config.VehicleLocation)
 		r.Get("/vehicles/{id}/route", config.RouteHistory)
 		r.Get("/vehicles/{id}/trips", config.VehicleTrips)
@@ -205,9 +205,9 @@ func mountTrackingRoutes(r chi.Router, config *HandlerConfig) {
 // tenant-scoped lifecycle write; no gateway-table access).
 func mountAlertRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		// admin and operator may list + acknowledge alerts; the gate proves the
+		// tenant-admin and operator may list + acknowledge alerts; the gate proves the
 		// access-control wiring (TEN-03), trust deferred to Phase 5.
-		r.Use(RequireRole("admin", "operator"))
+		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/alerts", config.ListAlerts)
 		r.Post("/alerts/{id}/ack", config.AcknowledgeAlert)
 	})
@@ -222,9 +222,9 @@ func mountAlertRoutes(r chi.Router, config *HandlerConfig) {
 // (read-model only; no gateway-table access).
 func mountDeviceHealthRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		// admin and operator may read device health; the gate proves the access-control
+		// tenant-admin and operator may read device health; the gate proves the access-control
 		// wiring (TEN-03), trust deferred to Phase 5.
-		r.Use(RequireRole("admin", "operator"))
+		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/devices/{id}/health", config.DeviceHealth)
 	})
 }
@@ -238,7 +238,7 @@ func mountDeviceHealthRoutes(r chi.Router, config *HandlerConfig) {
 // server and on the admin BFF (05-04).
 func mountCommandRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		r.Use(RequireRole("admin"))
+		r.Use(RequireRole("tenant-admin"))
 		r.Post("/devices/{id}/commands", config.CreateCommand)
 	})
 }
@@ -252,9 +252,9 @@ func mountCommandRoutes(r chi.Router, config *HandlerConfig) {
 // the BFFs 05-04). Served by cmd/bff (read-model only; no gateway-table access).
 func mountSubscriptionRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
-		// admin and operator may read entitlements; the gate proves the access-control
+		// tenant-admin and operator may read entitlements; the gate proves the access-control
 		// wiring (TEN-03), trust deferred to the pluggable Authenticator (05-04).
-		r.Use(RequireRole("admin", "operator"))
+		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/entitlements", config.Entitlements)
 	})
 }
