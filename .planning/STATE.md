@@ -107,7 +107,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 6]: OIDC claim mapping is MEDIUM confidence — authoritative org→`tenant_id` mapping + Zitadel/Keycloak organization modeling need pinning during Phase 6 planning (research flag). Acceptance test must reject forged/unmapped tenant claims.
+- [Phase 6 — RESOLVED 2026-06-23]: OIDC claim mapping pinned via `gateway.idp_org_map` (authoritative Zitadel-org→`tenant_id` binding, fail-closed on miss). Forged/expired/unmapped-claim rejection proven by passing tests (`TestOIDCAuthenticator_ForgedSig/_Expiry/_Rotation`, `TestBFFTenantIsolation_OIDC`). Deferred: one-real-token A1/A2/A3 spike against a live Zitadel (tracked in 06-UAT.md) before flipping `AUTH_MODE=oidc` in prod.
 - [Phase 10]: AI-event *source* is an OPEN product decision (per memory) and active-safety byte layout (0x64/0x65) is MEDIUM confidence — front-load a golden-frame spike against a real MC105 ADAS/DSM frame before any wiring (research flag).
 - [Phase 9]: Confirm whether the entitlements API already returns live usage counts or needs them added for the entitlements/usage view.
 
