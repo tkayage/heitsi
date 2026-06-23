@@ -151,28 +151,35 @@ func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenant
 }
 
 // mapRole flattens Zitadel's nested project-roles claim (map[roleName]map[orgID]orgName)
-// to ONE canonical heitsi role with a fixed precedence operator > tenant-admin >
-// viewer. Role names that are not already canonical but denote elevated access (e.g.
-// an "admin" or "owner" project role) fold to tenant-admin (Open Q1). It returns ""
-// when no role matches, so RequireRole denies (an empty role is not stashed in the
-// request context — see TenantContext).
+// to ONE canonical heitsi role by MOST-privileged-wins precedence
+// tenant-admin > operator > viewer. This matches the routes.go privilege hierarchy:
+// tenant-admin is the ONLY role admitted to the admin-only gates (/admin/ping,
+// POST /devices/{id}/commands), while read routes admit tenant-admin AND operator
+// (WR-01). A user holding BOTH operator and tenant-admin must therefore resolve to
+// tenant-admin, not be downgraded to operator and denied the admin routes. Role
+// names that are not already canonical but denote elevated access (e.g. an "admin"
+// or "owner" project role) fold to tenant-admin (Open Q1). It returns "" when no
+// role matches, so RequireRole denies (an empty role is not stashed in the request
+// context — see TenantContext).
 func mapRole(projectRoles map[string]map[string]string) string {
-	var sawTenantAdmin, sawViewer bool
+	var sawAdmin, sawOperator, sawViewer bool
 	for name := range projectRoles {
 		switch name {
-		case "operator":
-			// Highest precedence — short-circuit.
-			return "operator"
 		case "tenant-admin", "admin", "owner":
-			sawTenantAdmin = true
+			sawAdmin = true
+		case "operator":
+			sawOperator = true
 		case "viewer":
 			sawViewer = true
 		}
 	}
-	if sawTenantAdmin {
+	// Highest privilege wins (fail-closed below: no match → "" → RequireRole denies).
+	switch {
+	case sawAdmin:
 		return "tenant-admin"
-	}
-	if sawViewer {
+	case sawOperator:
+		return "operator"
+	case sawViewer:
 		return "viewer"
 	}
 	return ""
