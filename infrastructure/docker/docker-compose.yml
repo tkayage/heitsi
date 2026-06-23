@@ -155,7 +155,80 @@ services:
       - ./debezium/application.properties:/debezium/config/application.properties:ro
       - heitsi_dbzdata:/debezium/data
 
+  # ---------------------------------------------------------------------------
+  # Self-hosted OIDC IdP (Phase 6, AUTH-01) — Zitadel v4 + its own Postgres.
+  #
+  # Zitadel issues the JWT access tokens the three BFFs verify when AUTH_MODE=oidc.
+  # Its Organizations/project/app/roles live in Zitadel's OWN database (a dedicated
+  # `zitadel-db` Postgres — deliberately NOT the heitsi gateway DB, so Zitadel's
+  # schema never mixes with gateway tables and the gateway's CDC/RLS surface is
+  # unaffected). The first-instance bootstrap (admin user + first Organization +
+  # project + operator/tenant-admin/viewer roles + an OIDC app with Auth Token Type
+  # = JWT) is declared in ./zitadel/init-steps.yaml and applied idempotently by
+  # `start-from-init`. The SECOND Organization + the gateway.idp_org_map rows are
+  # an operator step documented in ./zitadel/bootstrap.md (Zitadel's first-instance
+  # config expresses only ONE org).
+  #
+  # SUPPLY CHAIN (T-06-SC): the image is pinned to a CONCRETE tag (NEVER :latest);
+  # a blocking human checkpoint confirms the tag is a real current Zitadel v4 release
+  # before it runs. SECRET (T-06-12): ZITADEL_MASTERKEY (exactly 32 chars) is sourced
+  # from the environment as ${ZITADEL_MASTERKEY} — never a literal in this file, never
+  # committed; once set it cannot be changed without losing encrypted data.
+  zitadel-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: zitadel
+      POSTGRES_PASSWORD: zitadel_dev
+      POSTGRES_DB: zitadel
+    volumes:
+      - heitsi_zitadel_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zitadel -d zitadel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  zitadel:
+    # CONCRETE tag — NEVER :latest (T-06-SC). v4.15.3 is the current stable v4 release
+    # (confirmed 2026-06-23); the blocking human checkpoint re-confirms the tag.
+    image: ghcr.io/zitadel/zitadel:v4.15.3
+    # start-from-init runs the idempotent setup steps (first instance/org/project/
+    # roles/app from init-steps.yaml) and THEN starts serving — re-running does not
+    # duplicate. --masterkeyFromEnv reads ZITADEL_MASTERKEY from the environment.
+    command: 'start-from-init --masterkeyFromEnv --tlsMode disabled --steps /init-steps.yaml'
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY}
+      # Point Zitadel at its dedicated Postgres backend (v4 is PostgreSQL-only).
+      ZITADEL_DATABASE_POSTGRES_HOST: zitadel-db
+      ZITADEL_DATABASE_POSTGRES_PORT: 5432
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: zitadel_dev
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: zitadel_dev
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      # Local dev: serve plain HTTP on 8080 so the discovery URL is reachable as
+      # http://localhost:8080 (the OIDC_ISSUER recorded in bootstrap.md).
+      ZITADEL_EXTERNALSECURE: false
+      ZITADEL_EXTERNALPORT: 8080
+      ZITADEL_EXTERNALDOMAIN: localhost
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./zitadel/init-steps.yaml:/init-steps.yaml:ro
+    depends_on:
+      zitadel-db:
+        condition: service_healthy
+    healthcheck:
+      # The distroless image ships /app/zitadel; use its built-in readiness probe.
+      test: ["CMD", "/app/zitadel", "ready", "--config", "/init-steps.yaml"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
 volumes:
   heitsi_pgdata:
   heitsi_natsdata:
   heitsi_dbzdata:
+  heitsi_zitadel_pgdata:

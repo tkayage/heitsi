@@ -1,0 +1,73 @@
+# Zitadel v4 first-instance bootstrap (Phase 6, AUTH-01).
+#
+# This file is mounted read-only into the `zitadel` compose service and passed to
+# `start-from-init --steps /init-steps.yaml`. Zitadel's setup runs it IDEMPOTENTLY:
+# the first instance, its first Organization, the project, the three project roles
+# (operator | tenant-admin | viewer), and the OIDC application (Auth Token Type =
+# JWT) are created once and re-running does not duplicate them. The SECOND
+# Organization + the gateway.idp_org_map rows are an operator step (see bootstrap.md)
+# because Zitadel's FirstInstance config can express only ONE org.
+#
+# SECURITY: ZITADEL_MASTERKEY (32 chars) is supplied via the environment
+# (--masterkeyFromEnv), NEVER in this file. The OIDC app client secret is generated
+# by Zitadel at first run and recorded by the operator into the BFF deploy env — it
+# is never committed here.
+#
+# The `urn:zitadel:iam:org:project:roles` claim that the BFF OIDCAuthenticator
+# flattens (mapRole) is populated from the project roles defined below. The
+# `urn:zitadel:iam:user:resourceowner:id` claim (the owning org id) is what
+# idp_org_map maps to a heitsi tenant_id — confirmed by the one-real-token spike.
+
+FirstInstance:
+  # The bootstrap admin (the operator who finishes setup in the console: creates
+  # the second org, issues the spike token, grants roles to test users). Password
+  # is dev-only and MUST be changed on first console login.
+  Org:
+    Name: heitsi-tenant-a
+    Human:
+      UserName: admin
+      Password: 'Heitsi-Admin-1!'
+      PasswordChangeRequired: true
+      Email:
+        Address: admin@heitsi.local
+        Verified: true
+      FirstName: Heitsi
+      LastName: Admin
+
+  # The project that owns the BFF application and the role vocabulary the gateway
+  # recognises. Roles are asserted into the project-roles claim on issued tokens.
+  Projects:
+    - Name: heitsi-platform
+      ProjectRoleAssertion: true
+      ProjectRoleCheck: false
+      Roles:
+        - Key: operator
+          DisplayName: Operator
+          Group: heitsi
+        - Key: tenant-admin
+          DisplayName: Tenant Admin
+          Group: heitsi
+        - Key: viewer
+          DisplayName: Viewer
+          Group: heitsi
+      # The OIDC application the BFFs verify tokens for. AccessTokenType: JWT is the
+      # load-bearing setting (Pitfall 1) — it makes the access token a locally
+      # JWKS-verifiable JWT instead of an opaque token, so go-oidc can verify it
+      # without an introspection round-trip. The client id Zitadel assigns is the
+      # OIDC_AUDIENCE the BFF verifier enforces; record it from the console.
+      OIDCApps:
+        - Name: heitsi-bff
+          AccessTokenType: OIDCTokenTypeJWT
+          AccessTokenRoleAssertion: true
+          IDTokenRoleAssertion: true
+          IDTokenUserinfoAssertion: true
+          AuthMethodType: OIDCAuthMethodTypeBasic
+          GrantTypes:
+            - OIDCGrantTypeAuthorizationCode
+          ResponseTypes:
+            - OIDCResponseTypeCode
+          RedirectUris:
+            - http://localhost:3000/api/auth/callback/zitadel
+          PostLogoutRedirectUris:
+            - http://localhost:3000
+          DevMode: true
