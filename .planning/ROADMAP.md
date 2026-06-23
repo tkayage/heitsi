@@ -48,7 +48,10 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   3. A forged or unmapped tenant claim is rejected and fails closed; a two-tenant test proves no cross-tenant access through the real token path
   4. A user can log out, and expired/rotated tokens are handled (refresh + JWKS rotation) without a re-login storm
   5. Role-gated access (operator / tenant-admin / viewer) is enforced at the BFF via `RequireRole`
-**Plans**: TBD
+**Plans**: 3 plans
+- [ ] 06-01-PLAN.md — Schema foundation: idp_org_map table, role-vocab reconciliation (00019), idp.sql queries + sqlc regen
+- [ ] 06-02-PLAN.md — OIDCAuthenticator (verify-then-map, fail closed) + HandlerConfig seam + role reconciliation in routes/tests + mock-JWKS & two-tenant real-token tests
+- [ ] 06-03-PLAN.md — BFF AUTH_MODE wiring (3 BFFs) + Zitadel compose service + reproducible bootstrap + one-real-token spike + README
 
 ### Phase 7: Admin Write-Path API
 **Goal**: An operator can create and manage customers, fleets, vehicles, devices, users, and subscription assignments through a new command-write API that writes only `gateway.*` source tables under tenant isolation — the link that makes a real MC105 appear in tracking.
