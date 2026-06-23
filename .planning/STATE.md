@@ -5,15 +5,15 @@ milestone_name: Integrations + Web Portals
 current_phase: 06
 current_phase_name: OIDC / IdP Auth
 status: executing
-stopped_at: Completed 06-01-PLAN.md
-last_updated: "2026-06-23T18:23:27.607Z"
+stopped_at: Completed 06-02-PLAN.md
+last_updated: "2026-06-23T19:05:20.015Z"
 last_activity: 2026-06-23
 last_activity_desc: Phase 06 execution started
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 06 (OIDC / IdP Auth) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-06-23 — Phase 06 execution started
 
@@ -66,6 +66,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 
 *Updated after each plan completion*
 | Phase 06 P01 | 8 | 2 tasks | 4 files |
+| Phase 06 P02 | 38min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -84,6 +85,9 @@ Recent decisions affecting current work:
 - [Roadmap v1.1]: VER-01 (Phase-02 retroactive VERIFICATION.md) folded into Phase 13 alongside the operator dashboard (light carryover).
 - [Phase 06]: [06-01] email for UpsertUserBySub deferred to Plan 02: gateway.users.email is NOT NULL, caller must pass claim-derived email or sub fallback
 - [Phase 06]: [06-01] sqlc emits query methods on the concrete *Queries type; this project does not generate querier.go (no emit_interface in sqlc.yaml)
+- [Phase ?]: 06-02: OIDC_AUDIENCE = Zitadel app/project client id; verifier built with ClientID set so aud is enforced (SkipClientIDCheck never set). Plan 03 sets OIDC_AUDIENCE to match.
+- [Phase ?]: 06-02: mapRole precedence operator > tenant-admin > viewer; Zitadel admin/owner fold to tenant-admin; no match returns empty so RequireRole denies.
+- [Phase ?]: 06-02: migration 00020 grants heitsi_app SELECT on idp_org_map + SELECT/INSERT/UPDATE on gateway.users; the BFF pool (heitsi_app) needs these or the authenticator 403s every valid token.
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -120,8 +124,8 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-23T18:23:27.600Z
-Stopped at: Completed 06-01-PLAN.md
+Last session: 2026-06-23T19:05:20.010Z
+Stopped at: Completed 06-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
