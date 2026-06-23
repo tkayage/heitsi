@@ -17,6 +17,21 @@
 --      tenant-admin deterministically. The 'viewer' DEFAULT from 00005 stays
 --      valid, so it is left unchanged.
 --
+--      !!! IRREVERSIBLE ROLE FOLD (WR-03) — READ BEFORE ROLLING BACK !!!
+--      The Up fold `{owner, admin} -> tenant-admin` is NON-INJECTIVE: two distinct
+--      legacy roles collapse to one value, so the original owner-vs-admin
+--      distinction is UNRECOVERABLE from the post-migration data. The Down below is
+--      therefore a DELIBERATELY LOSSY, deterministic best-effort restore, NOT a
+--      faithful inverse — it maps every tenant-admin back to 'admin' (the documented
+--      canonical inverse) so the restored legacy CHECK admits the rows. Any row that
+--      was natively 'owner' before Up, or natively 'tenant-admin' after Up, ends up
+--      as 'admin'. role is a SECURITY/AUTHORIZATION attribute: treat a 00019 Down on
+--      a database with real users as a data-mutating operation and snapshot
+--      gateway.users.role out-of-band first if exact restore matters. We do not add a
+--      permanent backup column because it would leak into the steady-state schema
+--      (sqlc reflects Up-only DDL); the irreversibility is accepted and documented
+--      here rather than hidden.
+--
 --   3. gateway.users.idp_sub — the JIT-keying column (UNIQUE) so first-login
 --      provisioning is idempotent on the IdP subject. Nullable: existing/dev
 --      users have no IdP sub, and Postgres permits multiple NULLs under a UNIQUE
@@ -54,10 +69,14 @@ ALTER TABLE gateway.users ADD CONSTRAINT users_idp_sub_key UNIQUE (idp_sub);
 ALTER TABLE gateway.users DROP CONSTRAINT users_idp_sub_key;
 ALTER TABLE gateway.users DROP COLUMN idp_sub;
 
--- Restore the legacy 00005 vocabulary. Before re-admitting the old CHECK, map any
--- tenant-admin rows back to 'admin' so the restored CHECK does not reject them
--- (keeps Down reversible). owner is not reconstructable (folded away on Up); admin
--- is the deterministic inverse.
+-- Restore the legacy 00005 vocabulary. This is the DELIBERATELY LOSSY restore
+-- documented in the header (WR-03): map every tenant-admin back to 'admin' so the
+-- restored CHECK admits the rows. This is NOT a faithful inverse — 'owner' is not
+-- reconstructable (the Up fold collapsed owner+admin), and a row that was natively
+-- 'tenant-admin' after Up also becomes 'admin'. 'admin' is the documented canonical
+-- inverse; this mutation of an authorization column is INTENTIONAL and acknowledged,
+-- not silent. goose runs this Down in a single transaction, so the
+-- DROP CONSTRAINT -> UPDATE -> ADD CONSTRAINT sequence is atomic (all-or-nothing).
 ALTER TABLE gateway.users DROP CONSTRAINT users_role_check;
 UPDATE gateway.users SET role = 'admin' WHERE role = 'tenant-admin';
 ALTER TABLE gateway.users
