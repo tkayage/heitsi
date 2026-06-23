@@ -15,6 +15,20 @@ Telemetry from a real MC105 device reliably lands in the platform — raw payloa
 - **Success metric**: Number of devices reliably online and reporting telemetry across paying tenants.
 - **Strategy notes**: MVP prioritizes the backend telemetry pipeline; portals and video monetization follow.
 
+## Current Milestone: v1.1 Integrations + Web Portals
+
+**Goal:** Make the shipped telemetry pipeline usable and production-wired — settle the v1.0 backend deferrals and put SvelteKit admin + customer portals on top of the existing BFF read APIs.
+
+**Target features:**
+- AI/ADAS-DMS alarm ingestion — wire the deferred `alert_source` seam to a settled AI-event source
+- Real OIDC/IdP auth (Keycloak/Zitadel) behind the existing pluggable `Authenticator`
+- Real email/SMS providers (SMTP/SendGrid + Twilio) — promote off the LogSender default
+- SvelteKit admin portal — manage customers, fleets, vehicles, devices, subscriptions (admin BFF, command-write)
+- SvelteKit customer portal — live tracking map, route/trip history, alerts + ack, device health, entitlements (customer BFF)
+- Phase-02 retroactive VERIFICATION.md (close the v1.0 verification gap)
+
+**Deferred to v2.0:** live/recorded video (JT1078 media path), Flutter mobile app, billing/payments checkout.
+
 ## Requirements
 
 ### Validated
@@ -100,4 +114,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-06-20 after Phase 0 completion*
+*Last updated: 2026-06-23 — started milestone v1.1 (Integrations + Web Portals)*
