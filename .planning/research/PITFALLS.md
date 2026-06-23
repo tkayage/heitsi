@@ -1,302 +1,203 @@
-# Pitfalls Research
+# Pitfalls Research — Milestone v1.1 (Integrations + Web Portals)
 
-**Domain:** Vehicle telemetry SaaS — JT808/JT1078 device gateway, database-first ingestion, Debezium CDC, NATS JetStream, multi-tenant Go services
-**Researched:** 2026-06-20
-**Confidence:** HIGH (protocol pitfalls verified against working PoC at `/home/tonny/jt808-server-go`; infra pitfalls verified against Debezium/NATS docs + field reports)
+**Domain:** Adding SvelteKit admin + customer portals, real OIDC/IdP, real email/SMS, and AI/ADAS alarm ingestion on top of a shipped multi-tenant Go telemetry backend (database-first gateway → Debezium CDC → NATS JetStream → idempotent consumers → FORCE-RLS Postgres read models → RBAC'd BFFs)
+**Researched:** 2026-06-23
+**Confidence:** HIGH for the two hard invariants (tenant isolation via FORCE-RLS + `WithTenant`/`SET LOCAL`, and database-first/CDC) — these are settled product constraints in CLAUDE.md/PROJECT.md and the failure modes are well-documented. MEDIUM for OIDC/Keycloak claim-mapping and live-map transport specifics (depends on chosen IdP version and frontend map lib, to be pinned during the relevant phase).
 
-> Scope note: this milestone is **backend pipeline first** — `gateway → Postgres → Debezium → NATS → idempotent consumers`. Pitfalls are ordered by how badly they bite a solo dev shipping that path with real MC105 hardware. Several "Critical" entries are **bugs that already exist in the reference PoC** — carry the fix forward, do not inherit the bug.
+> Scope note: this is a **subsequent milestone**. The v1.0 backend is shipped and integration-verified. The danger in v1.1 is **regression of two already-working invariants** by adding a new SSR frontend and a new write path:
+> 1. **Tenant isolation** — today enforced by `WithTenant` (`SET LOCAL app.tenant_id`) + FORCE RLS on read models, with `tenant_id` derived from a validated identity. A new SSR layer and a real IdP introduce three fresh ways to leak: SSR shared state, server-side fetch that bypasses the per-request tenant binding, and a forgeable/ mis-mapped `tenant_id` claim.
+> 2. **Database-first / CDC** — today nothing reaches the read models except via gateway tables → Debezium → NATS → consumers. The new **admin write path** is the first place a developer can be tempted to `UPDATE` a read model directly and silently break durability + decoupling.
+>
+> Pitfalls are ordered by blast radius. The Critical ones below are the constraint-breakers — treat them as phase gates, not nice-to-haves.
 
 ---
 
 ## Critical Pitfalls
 
-### Pitfall 1: Checksum byte read from the escaped buffer (XOR verify off-by-one)
+### Pitfall 1: SSR shared/module-level state leaks one tenant's data to another
 
 **What goes wrong:**
-The JT808 frame is `0x7e [header][body][checksum] 0x7e`, and the checksum is computed over the **unescaped** bytes. But the PoC reads the check byte from the *escaped* payload (`packet_codec.go`: `verifyCode := payload[len(payload)-1]`) while `verify()` runs on the unescaped slice. When the last data byte before the checksum — or the checksum itself — is `0x7e` or `0x7d`, the checksum byte is escaped on the wire (becomes `0x7d 0x02` / `0x7d 0x01`), so the byte you grabbed is `0x02`/`0x01`, not the real check code. Frames that escape near the tail fail verification intermittently and get dropped.
+In SvelteKit, anything you put at **module scope** (a top-level `let`, a writable store imported into a `.server.ts`, a cached client, a "current user/tenant" singleton) is created **once per server process and shared across every concurrent request**. The server is long-lived and stateless-per-request only if you keep it that way. If tenant A's request writes `currentTenant`/auth/data into module scope and tenant B's request reads it, B sees A's fleet, positions, and alerts. With multi-tenant telemetry this is the worst possible failure: cross-customer location data exposure.
 
 **Why it happens:**
-Escaping and checksum are two separate steps and it is tempting to grab the "last byte" before fully unescaping. It passes 99% of test traffic because most checksums aren't `0x7e`/`0x7d`, so the bug hides until a real device in the field hits the 1/128 case.
+Developers coming from client-side Svelte (where each browser tab is isolated) reuse the same store/singleton patterns on the server. It also "works" in single-user dev testing and only manifests under concurrency. A cached DB client or a memoized fetch wrapper that closes over a `tenant_id` is an especially subtle variant.
 
 **How to avoid:**
-Unescape the *entire* frame first (strip the two `0x7e` flags, then `0x7d02→0x7e`, `0x7d01→0x7d`), then the last byte of the result is the checksum, the rest is `[header][body]`. XOR-verify over `[header][body]` and compare. Never index into the escaped buffer for semantic bytes. Add a unit test with a payload whose checksum is exactly `0x7e` and one whose last body byte is `0x7d`.
+- Keep **all** request-scoped state in `event.locals` (set in `hooks.server.ts` from the validated session) — never in a module-level variable or store.
+- Return data from `load` functions; never `store.set(...)` server-side and never cache per-tenant query results in module scope.
+- Derive `tenant_id` once per request in `hooks.server.ts` and thread it through `locals`; pass it explicitly into every BFF call. Forbid a "global current tenant".
+- Lint/grep rule for the SSR codebase: no mutable top-level bindings in `*.server.ts` except true constants and stateless clients.
 
 **Warning signs:**
-Sporadic "verify failed" logs with no pattern; a specific device drops ~1% of positions; checksum failures correlate with specific coordinate/speed values (because those bytes happen to be `0x7e`).
+Intermittent "wrong customer's vehicles" reports that can't be reproduced single-user; bugs that only appear under load or when two sessions hit the same pod; any `export let tenant` / `let currentUser` at module top level in a server file.
 
-**Phase to address:** Phase 1 (Gateway codec) — codec unit tests are the gate.
+**Phase to address:** Customer-portal + admin-portal SSR foundation phase (the first SvelteKit phase). Make "no module-scoped request state; tenant only via `locals`" a success criterion with a concurrency test.
 
 ---
 
-### Pitfall 2: Segment reassembly that nil-derefs, false-completes, and never evicts
+### Pitfall 2: SSR server-side fetch bypasses the per-request RLS tenant binding
 
 **What goes wrong:**
-Sub-packaged (分包) messages — large 0x0801 media, 0x0704 batch location, 0x0200 bursts — arrive as N fragments to be reassembled. The PoC's `CacheSegment` has three live bugs: (a) on the **first** fragment it calls `s.IsComplete()` where `s` is `nil` → panic / nil deref; (b) `IsComplete()` is `SegNo == SegTotal`, which is true whenever the *last-indexed* fragment arrives even if middle fragments are **missing or out of order** → it emits a truncated/garbled body; (c) the cache key uses `WriteRune(rune(seg.MsgID))` which mangles a `uint16` msg-id into a rune, **colliding keys** across message types and devices, and there is **no TTL/eviction** so a device that starts a 5-fragment message and dies leaves the partial forever → unbounded memory growth.
+The backend's tenant isolation depends on **every read happening inside a transaction/connection where `SET LOCAL app.tenant_id` was set to the caller's tenant** (the `WithTenant` seam + FORCE RLS). When the SvelteKit server `load` function calls the BFF (or, worse, talks to Postgres directly for SSR), it's easy to issue the query on a connection that never ran `WithTenant`, or to call the BFF without forwarding the authenticated identity. Result: either the query runs with no `app.tenant_id` (RLS returns zero rows → mysterious empty dashboards, "fixed" by someone disabling RLS) **or** it runs as a privileged/service identity that sees all tenants → cross-tenant leak rendered server-side into HTML.
 
 **Why it happens:**
-Reassembly is the least-exercised path with a simulator that sends clean, in-order, complete fragments. Real cellular devices drop and reorder fragments. The nil-deref only fires when a fragment set actually starts.
+SSR makes the frontend a *second* backend caller. The original isolation invariant assumed callers are the three BFFs; nobody re-checked it for "BFF called by an SSR server that holds a service credential." Server-to-server calls also tempt developers to use a single shared service token instead of the user's session.
 
 **How to avoid:**
-Key by `(phone/device_id, msgId, fragmentTotal)` using full-width fields, not a rune. Track a **bitset of received indices** (1..Total), and only complete when all are present; reassemble in index order, not arrival order. Give every partial a TTL (e.g. 60s) and a max-partial cap; evict and log on timeout. Decide explicitly whether to ACK each fragment (JT1078 §4.1 says reply 0x8001 per fragment) vs. only the assembled whole. In the DB-first design, prefer reassembling **in memory but persisting the assembled result**, or persist fragments to a `device_raw_message` staging row keyed by frag id so a gateway restart doesn't lose an in-flight multi-packet message.
+- SSR `load` must call the BFF **as the logged-in user**, forwarding the session/access token — not a god-mode service token. The BFF then runs `WithTenant` from the validated claim exactly as it does for any client.
+- Do **not** let the SvelteKit server query Postgres directly for tenant data. Keep the read path = SSR → BFF → `WithTenant` → RLS. (Direct DB from SSR re-creates the tenant-binding problem outside the audited seam.)
+- Treat "BFF returns rows without a tenant context having been set" as a hard error (fail closed), never as "return all rows".
+- Add an integration test: SSR request for tenant A, assert the rendered payload contains zero tenant-B IDs.
 
 **Warning signs:**
-Gateway panics under field load but never with the simulator; corrupted media uploads / truncated batch locations; gateway RSS creeps upward over days; two devices' data bleeding together.
+Empty dashboards that get "fixed" by relaxing RLS; a service/admin token stored in SvelteKit env and used for normal customer page loads; BFF endpoints that work when called by the SSR server but were never re-tested for tenant scoping under that caller.
 
-**Phase to address:** Phase 1 (Gateway codec). Reassembly correctness is a Phase-1 success criterion, tested with out-of-order and dropped-fragment inputs.
+**Phase to address:** SvelteKit portal foundation phase (define the SSR→BFF auth-forwarding contract) — verified again in the OIDC phase once real tokens flow.
 
 ---
 
-### Pitfall 3: Treating in-memory device/session/segment/geo caches as the source of truth
+### Pitfall 3: `tenant_id` taken from a forgeable client value or a mis-mapped IdP claim
 
 **What goes wrong:**
-The PoC keeps device identity, auth state, sessions, segments, and the latest geo ring **entirely in process memory** (singletons + maps). For a single-instance PoC that is fine. For this product it is fatal: (a) a gateway restart loses all device→session mappings, so **outbound commands can't be routed** to a connected device and partial segments vanish; (b) you cannot run two gateway replicas (a device is connected to exactly one pod's TCP socket, but the other pod has no idea); (c) "device is online" computed from a local map is wrong the moment the process bounces, producing false offline alerts.
+With the header-based `Authenticator` (v1.0 dev seam), `tenant_id` may currently arrive in a header/cookie the client can set. If that pattern survives into production — or if the new OIDC mapping reads `tenant_id` from a place the user controls (a query param, a JWT claim the user can self-assert, an unsigned cookie) — a customer can switch tenants by editing one value and read another fleet's data. A subtler version: the IdP **does** carry the org, but the BFF maps the *wrong* claim (e.g. `preferred_username`, or a group name that isn't unique) to `tenant_id`, so two customers collide onto one tenant.
 
 **Why it happens:**
-The PoC's architecture is single-process by design. Copying its session/cache model into a database-first, Kubernetes-ready service silently re-introduces the single-point-of-failure.
+The dev `Authenticator` deliberately trusted a header to move fast in v1.0. Promoting it to OIDC is a claim-mapping task that's easy to do loosely ("just read `tenant` from the token"). Keycloak/Zitadel emit many claims; picking a non-authoritative or non-unique one is a common mistake.
 
 **How to avoid:**
-Separate the two kinds of state. **Routing state** (which pod owns which device's live TCP socket) is inherently per-pod and ephemeral — own it locally but make it rediscoverable: on (re)connect the device re-registers, and command dispatch must tolerate "device not currently connected here" (persist the command, dispatch when the device's socket lands on a pod). **Durable state** (device registration, auth code, latest position/health, online/offline) lives in Postgres / `device_latest_state`, written database-first. Online/offline should be derived from `last_seen` + a heartbeat-timeout rule evaluated by a service, not from a volatile in-memory map. Plan for sticky routing (a device reconnects to any pod) rather than assuming one gateway.
+- `tenant_id` must come **only** from a server-validated, signed token claim that the IdP controls — never from a raw header, query param, or client-writable cookie in production.
+- Define one authoritative claim: in Keycloak prefer the **Organizations** feature (Keycloak 25+) so org id is minted into the token via an organization/client-scope mapper; map *that* org id → internal `tenant_id` via a lookup table, not by trusting a free-text group name.
+- Validate the token (signature via JWKS, `iss`, `aud`, `exp`) **before** extracting any claim; reject tokens whose org/tenant claim has no mapping (fail closed).
+- Keep the `Authenticator` interface, but the production impl ignores any inbound `tenant_id` header entirely.
 
 **Warning signs:**
-Commands silently never reach devices after a deploy; duplicate/false offline alerts right after a gateway restart; you find yourself unable to scale the gateway past one replica.
+A request can change `tenant_id` by editing a header/cookie and still succeeds; the BFF reads `tenant_id` before signature verification; two real customers share a tenant row; tests pass a `tenant_id` header directly instead of a real token.
 
-**Phase to address:** Phase 1 (gateway state model) and Phase 2 (device session + online/offline). Bake "restart-safe, single-replica-now-multi-replica-later" into the gateway state design from the start; retrofitting is a rewrite.
+**Phase to address:** OIDC/IdP wiring phase (claim-mapping is the core of it). Acceptance test: forging/altering the tenant claim is rejected; a tenant claim with no internal mapping is rejected.
 
 ---
 
-### Pitfall 4: Debezium replication slot grows WAL until Postgres fills the disk
+### Pitfall 4: Admin write path bypasses the database-first/CDC invariant
 
 **What goes wrong:**
-Debezium holds a logical replication slot; Postgres cannot recycle WAL past the slot's `confirmed_flush_lsn`. If the connector is down (crash, deploy, Kafka-Connect/NATS sink wedged) **or** if the captured tables are low-traffic while the rest of the DB is busy, the slot's LSN stops advancing and WAL accumulates until the disk fills and **the entire Postgres instance — gateway and all — goes down.** This is the single most common way a Debezium-CDC pipeline takes out production.
+The admin portal needs to *create/edit* customers, fleets, vehicles, devices, subscriptions — the platform's first real write surface. The tempting shortcut is to have the admin BFF `INSERT/UPDATE` the **read-model** tables directly (they're right there and already shaped for display). That silently breaks the core invariant: read models are supposed to be **derived state**, fed only by gateway tables → Debezium → NATS → idempotent consumers. A direct write to a read model is not captured by CDC, isn't replayable, isn't idempotent, and will be **overwritten or duplicated** the next time a consumer projects the authoritative source — producing data that flickers, diverges between services, or vanishes on replay.
 
 **Why it happens:**
-The slot is a promise to retain WAL "until I've read it." A solo dev tests with the connector running and tables busy, never simulating "connector offline for 3 hours" or "quiet overnight on the captured tables." Confirmation LSN only advances when Debezium actually flushes offsets downstream.
+v1.0 was read-only on the customer side (one command route aside), so the write path was never designed. The CDC indirection feels like ceremony when "it's just an admin form." The read model is the most convenient table to write because it already matches the UI.
 
 **How to avoid:**
-(1) Enable Debezium **heartbeat** (`heartbeat.interval.ms`) plus a heartbeat action query that touches a dedicated table, so the LSN advances even when captured tables are quiet. (2) Set `max_slot_wal_keep_size` as a hard safety net so Postgres will drop the slot rather than die (you accept a re-snapshot over an outage). (3) **Monitor** `pg_replication_slots` lag and disk free as a first-class alert. (4) Have a runbook to drop/recreate the slot. (5) Never leave orphaned slots from deleted connectors.
+- Decide the authoritative write target **before** building admin forms: writes go to a **source-of-truth/aggregate table** (or an `outbox_event` per the chosen CDC subject-mapping option), and the read models are projected from CDC exactly like telemetry. Admin BFF never writes a read-model table directly.
+- If a write genuinely must be synchronous for UX (e.g. "device created" must show immediately), still write the authoritative row + outbox event in one tx and let the projector update the read model; optionally read-your-write from the authoritative table, not by hand-patching the projection.
+- Make the rule explicit and greppable: read-model schemas are owned by consumers; the only writers are the projection consumers. Admin BFF has no write grants on read-model tables.
 
 **Warning signs:**
-`pg_wal` directory size climbing; `pg_replication_slots.confirmed_flush_lsn` not moving; growing `restart_lsn` lag; disk-usage alert on the DB volume.
+Admin BFF holds `INSERT/UPDATE` grants on read-model tables; an admin edit appears instantly then reverts after a consumer runs; the same entity differs between two services; a CDC replay erases admin changes; new admin tables with no corresponding Debezium capture.
 
-**Phase to address:** Phase 3 (Debezium CDC). Heartbeat + `max_slot_wal_keep_size` + slot-lag monitoring are Phase-3 acceptance criteria, not afterthoughts.
+**Phase to address:** Admin-portal write-path phase. Gate: prove an admin create flows source-table → CDC → NATS → consumer → read model (same spine as telemetry), and that the admin BFF has no direct write grant on any read model.
 
 ---
 
-### Pitfall 5: High-frequency position inserts cause write amplification, WAL bloat, and raw-table explosion
+### Pitfall 5: Write policies missing `WITH CHECK` — cross-tenant writes succeed silently
 
 **What goes wrong:**
-A fleet of N devices reporting every 5–30s writes to `device_raw_message` **and** `device_position_event` (plus updating `device_latest_state`). At 1,000 devices @ 10s that's ~100 rows/s into raw + ~100 into position + 100 hot-row updates, every second, forever. Three failure modes stack: (a) every insert is also WAL Debezium must ship — **doubling** write pressure; (b) `device_raw_message` grows without bound (it stores full payloads) and unpartitioned it becomes un-vacuumable and unqueryable; (c) `UPDATE device_latest_state` on the same row per device creates dead tuples and HOT-update / autovacuum churn on a tiny hot set.
+Today's read models are protected by RLS `USING` predicates keyed on `app.tenant_id` — which governs which rows are **visible/affected on read/update/delete**. But `USING` does **not** validate the contents of a **new** row on `INSERT` (or the post-image of an `UPDATE`). That's the job of `WITH CHECK`. When the admin write path starts inserting/updating, a policy that has only `USING` and no `WITH CHECK` will happily let a request **insert a row stamped with a different `tenant_id`** than the caller's — a cross-tenant write that RLS was supposed to prevent. (For `ALL`/`UPDATE` policies, Postgres reuses `USING` as `WITH CHECK` only if you didn't specify one; for an `INSERT` policy with no `WITH CHECK`, there is effectively no write guard.) Compounding risk: if the admin BFF connects as the **table owner**, RLS is bypassed entirely unless the table has `FORCE ROW LEVEL SECURITY`.
 
 **Why it happens:**
-Database-first means *everything* lands in Postgres first. It's invisible at 5 test devices and a wall at 500 real ones. Retention/partitioning feels like "later" until the disk is full and `DELETE` can't keep up.
+v1.0 read models were read-only, so write-side RLS (`WITH CHECK`) was never exercised — the gap is invisible until the first write phase. `USING`-only policies look complete and pass read tests.
 
 **How to avoid:**
-(1) **Partition `device_raw_message` and `device_position_event` by time** (daily/weekly range partitions via `pg_partman`) from day one — retention becomes `DROP PARTITION`, which is instant and vacuum-free, instead of `DELETE`. (2) Define retention per tenant (`retention_days` is already a subscription entitlement) and enforce it as partition dropping. (3) For `device_latest_state`, accept the hot-row update but tune autovacuum aggressively for that table, or consider an upsert-light pattern. (4) Keep `device_raw_message` lean — store the raw bytes + minimal metadata, not re-parsed JSON duplicated across tables. (5) Capacity-plan WAL: every captured table doubles as CDC traffic; only capture tables you actually fan out.
+- Every write-capable RLS policy on tenant tables needs an explicit `WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid)` in addition to `USING`.
+- Keep `FORCE ROW LEVEL SECURITY` on (the project already uses FORCE on read models) and ensure the admin BFF's DB role is **not** a bypassing superuser/owner without FORCE.
+- Set `tenant_id` on inserted rows from the server-side tenant context, not from the request body — and let `WITH CHECK` be the backstop that rejects a mismatch.
+- Test: as tenant A, attempt to INSERT and UPDATE a row carrying tenant B's `tenant_id`; both must be rejected by the database, not just the app layer.
 
 **Warning signs:**
-Autovacuum constantly running on `device_latest_state`; `device_raw_message` is the largest table by 10x; `DELETE` retention jobs running for hours; query latency on position history climbing; WAL generation rate alarming.
+RLS policies on writable tables that specify only `USING`; an INSERT with a foreign `tenant_id` succeeds; the admin role can write rows it can't read; a migration adds a writable table without a `WITH CHECK` policy.
 
-**Phase to address:** Phase 1 (schema/migrations — partitioning must be in the original DDL; retrofitting partitioning onto a huge table is painful). Retention enforcement in Phase 3/subscription phase.
-
----
-
-### Pitfall 6: Postgres-table-as-a-queue antipattern for command dispatch
-
-**What goes wrong:**
-The gateway needs to pick up rows from `device_command` (status=`pending`) and dispatch them. The naive pattern — `SELECT ... WHERE status='pending'` then `UPDATE status='sent'` on a polling loop — becomes a queue-in-a-table: with multiple gateway pods, two pods grab the same command (double dispatch → device reboots twice); the index on `status` bloats with dead tuples as rows churn through states; polling either lags (slow) or hammers the DB (fast).
-
-**Why it happens:**
-It's the obvious thing and it works with one pod and a 1s poll. Note the architecture *correctly* routes commands **through** the DB (commands persisted before dispatch — a good rule), but the **dispatch read** is where the antipattern sneaks in.
-
-**How to avoid:**
-Commands are *created* in `device_command` (persist-before-dispatch is correct and required), but **delivery is driven by CDC**, not by polling the table: Debezium already captures `device_command` inserts → `device.command.created` on NATS → the gateway that owns the device's socket consumes it and dispatches. For the claim/lock when you do read the table, use `SELECT ... FOR UPDATE SKIP LOCKED` so two pods never grab the same row. Add `expires_at` so stale commands don't dispatch to a device that reconnected hours later. Correlate response via `correlation_id` (already in schema), not row order.
-
-**Warning signs:**
-A device executes a command twice; `device_command` index bloat; dispatch latency spikes under load; commands fire against long-disconnected devices.
-
-**Phase to address:** Phase 4/5 (command path). The `SKIP LOCKED` + CDC-driven dispatch decision should be made when the command path is designed, before video commands pile on.
-
----
-
-### Pitfall 7: Non-idempotent consumers + at-least-once redelivery = duplicate alerts and corrupt aggregates
-
-**What goes wrong:**
-Both Debezium→NATS **and** NATS JetStream consumers are **at-least-once**. The same `position.created` event *will* be delivered more than once (Debezium re-snapshots after a slot reset and re-emits; JetStream redelivers when `AckWait` expires before your handler acks; a slow consumer gets a message redelivered to another instance). If the tracking/alert handler isn't idempotent: route history gets duplicate points, distance-travelled double-counts, an overspeed event fires **two SMS notifications**, trip detection splits.
-
-**Why it happens:**
-"Exactly-once" is assumed by default. With NATS, `AckWait` (default 30s) elapsing on a slow DB write triggers redelivery *while the first attempt is still running* → concurrent duplicate processing. Notifications make duplicates user-visible and expensive (real SMS cost, alert fatigue).
-
-**How to avoid:**
-Make every consumer idempotent on a **stable event identity**, not on arrival. Use the source row's identity (`source_table` + `source_record_id`, or `event_id` carried in the envelope) as a dedup key: `INSERT ... ON CONFLICT DO NOTHING` into the read model, or a processed-events table checked first in the same transaction. For notifications specifically, dedup on `(alert_id, channel)` before sending. Size `AckWait` larger than your worst-case handler latency, or use `InProgress` acks for long work. Cap `MaxDeliver` and route exhausted messages to a DLQ subject instead of redelivering forever.
-
-**Warning signs:**
-Duplicate points on route replay; distance/odometer drifting high; users complain of double notifications; alert counts exceed event counts; redelivery-rate metric climbing on a consumer.
-
-**Phase to address:** Phase 4 (consumers). Idempotency is a per-consumer success criterion and an integration-test scenario ("deliver the same event twice, assert one effect"). This is explicitly in PROJECT.md ("processing consumers must be idempotent") — make the test prove it.
-
----
-
-### Pitfall 8: Forgetting `tenant_id` in a query, index, or NATS consumer filter → cross-tenant leak
-
-**What goes wrong:**
-A single `SELECT ... WHERE device_id = $1` that forgets `AND tenant_id = $2` returns another tenant's vehicle's live location. In a multi-tenant telemetry SaaS this is the worst-case incident: one fleet operator sees another's vehicles. The leak can hide in: a read-model query, a composite index that omits `tenant_id` (so the planner scans across tenants), a Debezium-routed subject that isn't tenant-scoped, or a consumer that writes to a read model keyed only by `device_id` when `device_id` is only unique *within* a tenant.
-
-**Why it happens:**
-`device_id`/`vehicle_id` feel globally unique so `tenant_id` seems redundant — until two tenants have overlapping device IDs, or a junior query skips it. The gateway is the riskiest spot: it receives a raw TCP connection with **no tenant context** — tenant must be resolved from device registration, and a misattributed device writes telemetry under the wrong tenant at the source.
-
-**How to avoid:**
-(1) **Resolve `tenant_id` at device registration** and stamp it on every raw/normalized row; never let a packet be persisted without a resolved tenant. (2) Make `tenant_id` the **leading column** of every index and every PK/unique constraint on tenant-scoped tables (`(tenant_id, device_id, ...)`), so a missing tenant predicate is a full-scan you'll notice, not a silent cross-tenant match. (3) Enforce at the DB with **Row-Level Security** as defense-in-depth so an app bug can't leak. (4) Make tenant context a non-optional parameter in the repository layer (a query builder that *requires* tenant), not a convention. (5) Carry `tenant_id` in the event envelope and assert it in every consumer write. (6) Add an integration test that provisions two tenants with the **same device_id** and asserts isolation.
-
-**Warning signs:**
-A query references `device_id` without `tenant_id`; an index definition lacks a leading `tenant_id`; a read-model upsert keyed only on `device_id`; two tenants can't reuse a device id in tests.
-
-**Phase to address:** Phase 0/1 (tenant model + schema + repository layer) and every phase thereafter. RLS and tenant-leading indexes are Phase-1 schema decisions. The "same device_id, two tenants" isolation test should exist before any consumer is written.
+**Phase to address:** Admin-portal write-path phase, alongside Pitfall 4 (same migrations). Verification is a deliberate cross-tenant write attempt that the DB rejects.
 
 ---
 
 ## Moderate Pitfalls
 
-### Pitfall 9: Version 2011/2013/2019 header differences (BCD phone length, protocol-version byte)
+### Pitfall 6: OIDC token handling — storage, CSRF, session fixation, JWKS rotation
 
 **What goes wrong:**
-The header layout differs by version: 2013 uses a **6-byte BCD** phone number; 2019 adds a 1-byte **protocol version** field after the body-attribute and uses a **10-byte BCD** phone number; 2011 predates the version bit entirely. The version is signalled by **bit 14 of the body-attribute word**, *not* a standalone field. The PoC's `header.Decode` returns an error for anything that isn't 2013/2019 (it rejects 2011) and decides length purely from the version-sign bit. If a real MC105 negotiates 2019 but your decoder assumed 2013, every field after the phone number is shifted by 4 bytes (10 vs 6 BCD) plus the extra protocol-version byte — silent garbage coordinates, not a clean error.
-
-**Why it happens:**
-The MC105 may speak 2019 while examples and the simulator default to 2013. The length difference is small enough that the message still "decodes" into plausible-looking numbers.
+Common, well-known web-auth mistakes, each of which is a real foothold in a multi-tenant product: storing access/refresh tokens in `localStorage` (XSS-exfiltratable); not rotating the session id on login (session fixation); skipping CSRF protection on the admin write actions; or caching JWKS forever so that when the IdP rotates signing keys, either valid tokens are rejected (outage) or — if you "fix" it by skipping verification — forged tokens are accepted.
 
 **How to avoid:**
-Branch strictly on the version-sign bit for BCD length (6 vs 10) and the presence of the protocol-version byte, exactly as the PoC's `MsgBodyAttr.Decode` does — but **add explicit 2011 handling or an explicit unsupported-version error** rather than mis-decoding. Capture one real MC105 frame early and assert the decoder reproduces known-good coordinates. Log the detected version per device.
+- Tokens in **httpOnly, Secure, SameSite** cookies, never `localStorage`; session validated server-side in `hooks.server.ts`.
+- Rotate the session identifier on successful login; bind session to the validated identity.
+- Rely on SvelteKit's built-in origin/CSRF check for form actions, and verify it covers every state-changing admin endpoint (custom JSON POSTs included).
+- Cache JWKS but refresh on an unknown `kid`; always verify `iss`/`aud`/`exp`. Never disable verification to make rotation "work."
 
-**Warning signs:**
-Coordinates that are plausible but wrong (off by a constant); fields "work" for the simulator but not the real device; phone number decodes with extra/missing digits.
+**Warning signs:** Tokens visible in browser storage/devtools; login doesn't change the session cookie; admin POSTs accepted from a foreign origin; a key rotation causes a login outage or, conversely, expired/forged tokens still pass.
 
-**Phase to address:** Phase 1 (codec) — validate against a captured real-device frame as a Phase-1 gate, since the simulator can mask this.
+**Phase to address:** OIDC/IdP wiring phase.
 
 ---
 
-### Pitfall 10: BCD phone/device-id handling — leading zeros, padding, and identity
+### Pitfall 7: Keycloak/Zitadel multi-tenant realm/org modeling chosen wrong
 
 **What goes wrong:**
-The terminal phone number is **BCD-encoded**, zero-padded to 6 or 10 bytes. Treated as an integer it loses leading zeros (`013...` → `13...`); treated inconsistently (sometimes string, sometimes trimmed) it fails to match the registered device, so telemetry can't be attributed and lands tenant-less or device-less. The MC105 device identity used as the join key across all tables must be byte-for-byte stable.
-
-**Why it happens:**
-BCD is unusual; it's tempting to parse to int for convenience. Padding rules differ 2013 vs 2019.
+Picking **realm-per-tenant** by reflex gives hard isolation but degrades at scale (hundreds of realms = perf + duplicated users + config drift, and every new customer needs realm provisioning) — a poor fit for a solo-operated SaaS. Picking a single realm but modeling tenants only as free-text **groups** makes the tenant claim non-authoritative and easy to mis-map (see Pitfall 3).
 
 **How to avoid:**
-Keep the phone/device id as a **canonical zero-padded string** end to end (the PoC's `ReadBCD`/`WriteBCD` already do string BCD — keep it). Store it as `text`, not a numeric type. Map device-phone → `(tenant_id, device_id)` once at registration and use that internal `device_id` as the FK everywhere; don't scatter raw phone strings.
+- Default to a **single realm with the Organizations feature** (Keycloak 25+) — org id is minted into the token and maps cleanly to `tenant_id`; one realm to operate. Reserve realm-per-tenant for customers that contractually need hard config/admin isolation.
+- Map IdP roles → the existing RBAC roles explicitly; don't invent a parallel role model in the portal.
 
-**Warning signs:**
-Devices whose ids start with `0` go missing; intermittent "device not found"; mismatches between registration id and position id.
+**Warning signs:** A provisioning step that creates a realm per signup; tenant identity carried as an editable group name; role checks in the portal that don't correspond to backend RBAC roles.
 
-**Phase to address:** Phase 1 (codec) + Phase 2 (device identity mapping).
+**Phase to address:** OIDC/IdP wiring phase (model decision up front, before wiring claims).
 
 ---
 
-### Pitfall 11: Time-zone and clock/ordering confusion (GMT+8 BCD time vs UTC, device clock skew)
+### Pitfall 8: Live map serves stale locations and churns markers
 
 **What goes wrong:**
-JT808 position time (0x0200) is **BCD `YYMMDDhhmmss` in GMT+8** (China standard) regardless of where the vehicle is. If stored as-is or naively labelled UTC, every timestamp is off by 8 hours — trips, route order, retention windows, and overspeed-window logic all break. Separately, device clocks drift or reset to epoch after power loss, so `gps_time` can be wildly wrong or go backwards; ordering telemetry by device-reported time produces tangled routes.
-
-**Why it happens:**
-The standard's GMT+8 assumption is easy to miss; "it's a time, store it" hides the 8-hour offset until someone in another timezone looks at a trip.
+Two distinct failures. (a) **Staleness presented as live:** a device that went offline 20 minutes ago still shows a confident marker at its last point with no "last seen 20m ago" indication — operators trust a ghost position. (b) **Marker churn / perf:** re-creating all markers on every position update, or rendering thousands of SVG/Canvas markers (Leaflet bottlenecks above a few hundred features, struggles at 10k+), causing jank and battery/CPU burn; naive polling of every vehicle every second multiplies the load.
 
 **How to avoid:**
-Convert the GMT+8 BCD time to **UTC at ingest**, store UTC with explicit `timestamptz`. Keep both `gps_time` (device-reported, UTC-normalized) and `received_at` (server clock). **Order route history and trip detection by `received_at` or a monotonic server sequence**, not solely by device time; sanity-clamp device times that are in the future or implausibly old, and flag clock-skew. Make the GMT+8→UTC conversion a single tested function.
+- Always render a **freshness indicator** (age of last fix) and visually distinguish live vs stale vs offline; never imply a stale point is current. Source freshness from `last_seen`/heartbeat, consistent with the backend's online/offline derivation.
+- **Update marker positions in place**, don't recreate; use viewport-bounded rendering and clustering; for large fleets prefer a WebGL map (MapLibre) over SVG/Canvas Leaflet.
+- Choose transport deliberately: **SSE** fits one-way server→client position pushes and avoids per-second polling storms; plain polling is acceptable only at low vehicle counts / low refresh. Whatever the transport, it must still flow through the tenant-scoped BFF (don't open a raw cross-tenant stream).
 
-**Warning signs:**
-Trips appear 8 hours off; route replay zig-zags backward in time; some devices report year 2000 or future timestamps; retention deletes too much/too little.
+**Warning signs:** Offline vehicles shown as live; map jank/high CPU as fleet size grows; network tab shows N requests/sec scaling with vehicle count; markers flicker on each update.
 
-**Phase to address:** Phase 1 (codec time parsing) + Phase 4 (tracking/trip ordering).
+**Phase to address:** Customer-portal live-tracking phase. Pick the transport + map lib here; staleness indicator is a success criterion.
 
 ---
 
-### Pitfall 12: TCP framing — partial reads, no max-length guard, byte-at-a-time perf
+### Pitfall 9: AI/ADAS-DMS alarm ingestion — attachment coupling and alarm-type mis-mapping
 
 **What goes wrong:**
-TCP is a stream: one `read()` may contain half a frame, two frames, or a frame split across packets. Framing on `0x7e` boundaries is correct (the PoC does this), but two issues remain: (a) **no maximum-frame guard** — a malformed/malicious stream that never sends a closing `0x7e` makes `Recv` loop and grow the buffer unbounded (the `MaxFrameLen` constant exists but isn't enforced as a cap in the read loop); (b) reading **one byte at a time** through `bufio.Reader` is slow at fleet scale (a syscall-light but allocation/throughput cost per byte).
-
-**Why it happens:**
-Byte-at-a-time framing is the simplest correct thing and works fine for a few simulated devices.
+The deferred `alert_source` seam (ALR-06 carryover) is being wired to a real AI/ADAS-DMS event source. Two specific traps: (a) **attachment-upload coupling** — ADAS/DMS alarms typically reference a media attachment (snapshot/clip) uploaded separately (JT/T 1078 attachment flow). If the alarm event is only emitted *after* the attachment finishes uploading, a failed/slow upload drops or delays a safety alarm; if it's emitted before and the attachment never arrives, you get dangling alarms. (b) **Alarm-type mis-mapping** — ADAS vs DMS alarm-type codes (forward-collision, lane-departure vs fatigue/distraction/phone-use) are easy to swap or collapse, surfacing the wrong alert to the operator. Open decision noted in memory: the AI-event *source* itself isn't settled yet.
 
 **How to avoid:**
-Enforce `MaxFrameLen`: if `inMessage` and the buffer exceeds the cap before a closing flag, drop the frame and resync (or close the connection). Set TCP read deadlines so a silent/half-open connection is reaped (ties into online/offline). Buffered scanning (a split function on `0x7e`) over `bufio.Scanner` reads in chunks instead of per byte for throughput. Always loop `Write` until all bytes are sent (the PoC's `Send` does this correctly — keep it).
+- **Settle the AI-event source first** (resolve the open decision) before wiring — don't build the mapping against an unconfirmed source.
+- Decouple alarm from attachment: persist and emit the alarm event immediately (database-first, as with all telemetry), with the attachment as an **eventually-linked** artifact keyed by alarm id; the alarm's value doesn't depend on the media arriving. Reconcile late/failed attachments separately.
+- Maintain an explicit, tested mapping table from device alarm-type codes → internal alarm types; unit-test each ADAS/DMS code; treat unknown codes as a logged "unknown alarm" rather than silently mapping to a default.
+- Keep consumers idempotent (re-delivered alarm = one alert) consistent with the existing pipeline.
 
-**Warning signs:**
-A single bad device pins a goroutine and grows memory; gateway CPU dominated by read loops at scale; half-open connections never time out.
+**Warning signs:** Safety alarms delayed until a clip uploads; alarms with permanently missing attachments; operators reporting the wrong alarm label; an unmapped alarm code silently becoming a generic/overspeed alert.
 
-**Phase to address:** Phase 1 (gateway TCP server).
+**Phase to address:** AI/ADAS ingestion phase (gated on settling the AI-event source decision first).
 
 ---
 
-### Pitfall 13: Command/response correlation races and missing timeouts
+### Pitfall 10: Real email/SMS rollout — secret leakage, no rate limiting, deliverability
 
 **What goes wrong:**
-A command (start live stream, reboot, set params) is sent and the device replies asynchronously — sometimes via a generic 0x0001 response, sometimes a typed response, sometimes **never** (device offline, dropped). If correlation relies on message sequence number alone, a redelivered or out-of-order response maps to the wrong command; if there's no timeout, `device_command` rows sit in `sent` forever and the UI shows "pending" indefinitely. The serial number is **per-session** and wraps at 16 bits — it is not a durable correlation id.
-
-**Why it happens:**
-The happy path (immediate clean ack) is what gets built. Devices on cellular links produce the messy paths.
+Promoting off the `LogSender` default to SMTP/SendGrid + Twilio introduces: (a) **secret leakage** — provider API keys committed to the repo, baked into images, or exposed to the SvelteKit client bundle; (b) **no rate limiting** — a noisy alert condition (e.g. a flapping device) or a compromised tenant fans out thousands of emails/SMS, burning spend and the sender reputation, and SMS cost is real money per message; (c) **deliverability** — sending from an unauthenticated domain (no SPF/DKIM/DMARC) lands transactional mail in spam, so customers miss SOS/overspeed alerts.
 
 **How to avoid:**
-Use the schema's `correlation_id` as the durable key and map device serial-number→correlation_id at dispatch time within the owning session; store the mapping with the command, not in volatile memory only. Set `expires_at`; a sweeper transitions un-acked commands to `timed_out`. Treat the 0x8001/0x0001 general response's `answer_serial_number` + `answer_message_id` as the join back to the originating command. Make response handling idempotent (a device may resend a response).
+- Keep all provider credentials in env/secret store only (the project mandates env-based config); never in client-visible SvelteKit env (`PUBLIC_*`), never in the repo or image. Use scoped/least-privilege API keys; plan rotation.
+- The notification service already has dedup + volume limits (v1.0) — make sure the **real** sender path enforces per-tenant send caps and respects subscription entitlements before calling the provider; return/handle provider 429s with backoff.
+- Authenticate the sending domain: SPF + DKIM + DMARC DNS records (providers auto-handle SPF/DKIM on domain verification; DMARC is your own DNS record). Verify the domain before go-live.
 
-**Warning signs:**
-Commands stuck "sent" forever; a reboot ack credited to a different command; UI shows perpetual pending; serial-number wrap after 65,535 messages on a long-lived session.
+**Warning signs:** API key in git history or in a `PUBLIC_*` var; a single device generating a flood of messages; transactional mail landing in spam; no backoff on provider 429s; SMS spend spiking.
 
-**Phase to address:** Phase 5 (command/response path).
-
----
-
-### Pitfall 14: Debezium snapshot storms and schema-change breakage
-
-**What goes wrong:**
-(a) A connector reset / slot loss / `snapshot.mode=initial` re-trigger causes Debezium to **re-snapshot whole tables**, flooding NATS with millions of "created" events that look like fresh telemetry — consumers re-process the entire history, double-counting unless idempotent. (b) A schema change (new column via migration) without coordination can stall or break the connector, or downstream consumers parsing a fixed schema choke on the new shape.
-
-**Why it happens:**
-Snapshots feel like a one-time thing; in practice any slot/offset loss re-snapshots. Migrations are routine and CDC schema coupling is invisible until a column changes.
-
-**How to avoid:**
-Choose `snapshot.mode` deliberately (`never`/`when_needed`) for high-volume telemetry tables — you usually do **not** want to replay all historical positions on every connector restart. Rely on Pitfall-7 idempotency so an accidental re-snapshot is a cost (throughput) not a correctness bug. Carry `schema_version` in the event envelope (already in the design) and make consumers tolerant of additive changes. Test a migration against a running connector before prod.
-
-**Warning signs:**
-A connector restart produces a huge backlog of "created" events; consumers suddenly reprocess old data; connector status `FAILED` after a migration.
-
-**Phase to address:** Phase 3 (Debezium) for snapshot mode; Phase 4 for consumer schema tolerance.
-
----
-
-### Pitfall 15: NATS JetStream stream retention/limits mis-sized → silent message loss or unbounded storage
-
-**What goes wrong:**
-A JetStream stream with `MaxBytes`/`MaxAge`/`MaxMsgs` set too low **drops the oldest telemetry** to stay under the limit — losing events a consumer hadn't read yet (silent data loss). Set with no limits and a backed-up consumer, the stream grows until it fills disk. With `WorkQueue`/`Interest` retention and a misconfigured consumer, messages are removed before all intended consumers see them (multiple services consume the same `telemetry.position.created`).
-
-**Why it happens:**
-Defaults and limits are easy to set wrong with no immediate symptom; loss only shows when a consumer falls behind past the retention window.
-
-**How to avoid:**
-Use **Limits** retention for telemetry with `MaxAge` matched to your worst-case consumer-downtime tolerance (e.g. hold N hours so a consumer can be down for a deploy without losing data), and `MaxBytes` capacity-planned to fleet rate. Because tracking/alert/health **all** consume position events, use independent **durable consumers** (each tracks its own ack position) over one stream — not a work-queue that deletes on first ack. Monitor consumer pending/lag and stream usage vs limits.
-
-**Warning signs:**
-A consumer that was down for a deploy comes back missing events; stream byte-usage near `MaxBytes`; growing consumer "pending" count; alert/tracking diverge because one consumer lost messages the other got.
-
-**Phase to address:** Phase 3 (NATS JetStream stream/consumer design).
-
----
-
-### Pitfall 16: High-cardinality fleet — per-device goroutines/timers, connection storms, hot partitions
-
-**What goes wrong:**
-At thousands of devices: (a) one keepalive **timer per device** (PoC pattern) plus a goroutine per connection multiplies into tens of thousands of timers/goroutines; (b) all devices reconnecting after a network blip or gateway restart is a **thundering-herd** registration storm that hammers Postgres at once; (c) per-device hot rows (`device_latest_state`) and per-device subject cardinality stress indices and the broker.
-
-**Why it happens:**
-Per-device resources are linear and invisible at demo scale; the herd only forms with a real fleet and a real outage.
-
-**How to avoid:**
-Prefer read deadlines + a single sweep over a heartbeat table to per-device timers where feasible; if per-connection goroutines, keep them lean. Add reconnection **jitter/backoff** expectation and rate-limit registration handling so a herd degrades gracefully. Batch where possible. Keep NATS subject cardinality bounded (subject per *type*, with device/tenant in the payload — the design already does `telemetry.position.created`, not per-device subjects — keep it that way).
-
-**Warning signs:**
-Goroutine/timer count scales 1:1 with devices; Postgres connection saturation right after a gateway restart; CPU spikes on reconnect waves.
-
-**Phase to address:** Phase 1/2 (gateway scaling model); revisit under load test before onboarding large fleets.
+**Phase to address:** Real email/SMS provider phase. Wire into the existing dedup/volume-limit and subscription-entitlement seams rather than around them.
 
 ---
 
@@ -304,110 +205,110 @@ Goroutine/timer count scales 1:1 with devices; Postgres connection saturation ri
 
 | Shortcut | Immediate Benefit | Long-term Cost | When Acceptable |
 |----------|-------------------|----------------|-----------------|
-| In-memory device/session cache as source of truth (PoC pattern) | Fast to build, no DB round-trips | Restart loses routing; can't scale gateway; false offline alerts | Never for durable state; OK only for per-pod live-socket routing that's rediscoverable |
-| `device_raw_message`/`position` unpartitioned | Simpler initial DDL | Un-vacuumable giant table; retention via slow `DELETE`; painful retrofit | Never — partition from the first migration |
-| Polling `device_command` for dispatch instead of CDC-driven | Obvious, works single-pod | Double dispatch on multi-pod, index bloat | Only with `FOR UPDATE SKIP LOCKED` and single pod, as a stopgap |
-| Skipping idempotency "because exactly-once" | Less code per consumer | Duplicate alerts/SMS, corrupt aggregates on first redelivery | Never — at-least-once is guaranteed by both Debezium and NATS |
-| No Debezium heartbeat / no `max_slot_wal_keep_size` | One less config | Whole Postgres down when connector stalls or tables go quiet | Never in production |
-| Storing GMT+8 device time without UTC conversion | Skip a conversion | 8-hour-wrong everything; expensive backfill | Never |
-| `tenant_id` omitted from an index / made optional in repo | Slightly shorter queries | Cross-tenant leak (worst-case incident) | Never |
-| Capturing every gateway table in Debezium | Uniform config | Doubled WAL + NATS volume on tables nothing fans out | Only capture tables with real downstream consumers |
+| Admin BFF writes directly to read-model tables | No outbox/projector to build; form ships fast | Breaks database-first/CDC; data flickers, diverges, vanishes on replay; un-replayable | **Never** — violates a hard product invariant |
+| SSR server uses a god-mode service token to call BFFs | Pages "just work", no token-forwarding plumbing | Tenant binding bypassed; cross-tenant leak risk; isolation no longer enforced at the audited seam | **Never** for tenant data |
+| `tenant_id` from a header/query/cookie in prod | Matches the v1.0 dev `Authenticator`; trivial | Forgeable → trivial cross-tenant read | Dev/test only, behind a flag never enabled in prod |
+| RLS write policy with `USING` only (no `WITH CHECK`) | Read tests pass; less to write | Cross-tenant INSERT/UPDATE succeeds silently | **Never** on writable tenant tables |
+| Module-scoped store/singleton for "current tenant/user" in SSR | Familiar Svelte pattern; convenient | Shared across requests → data leak under load | **Never** in server files |
+| Poll every vehicle every second | Simplest live map | Request storms, marker churn, jank at scale | Tiny fleets / low refresh, with a migration plan to SSE |
+| Emit AI alarm only after attachment upload completes | One tidy "complete" event | Safety alarms dropped/delayed on upload failure | Never for safety-critical alarms; decouple instead |
 
 ## Integration Gotchas
 
 | Integration | Common Mistake | Correct Approach |
 |-------------|----------------|------------------|
-| MC105 over JT808 | Assuming 2013 when device speaks 2019 (BCD len + protocol-version byte) | Branch on version-sign bit; validate against a captured real frame |
-| JT808 escaping | Grabbing checksum byte from escaped buffer | Unescape whole frame first, then split checksum/body; XOR over unescaped |
-| Debezium → Postgres | Leaving slot to grow WAL; re-snapshotting on every restart | Heartbeat + `max_slot_wal_keep_size` + deliberate `snapshot.mode`; monitor slot lag |
-| Debezium → NATS | One work-queue consumed by many services (deletes on first ack) | Limits-retention stream + independent durable consumers per service |
-| NATS JetStream | `AckWait` shorter than handler latency → redelivery mid-flight | Size `AckWait` > worst-case latency or use InProgress; cap MaxDeliver + DLQ |
-| Postgres command table | Two pods grab same pending row | `SELECT ... FOR UPDATE SKIP LOCKED` + CDC-driven dispatch + `expires_at` |
-| Device clocks | Trusting device `gps_time` for ordering | Order by server `received_at`; clamp/flag skewed device times; store both |
+| Keycloak/Zitadel (OIDC) | Realm-per-tenant by reflex; tenant as free-text group | Single realm + Organizations; map authoritative org-id claim → `tenant_id` via lookup; validate token before reading claims |
+| SvelteKit SSR → BFF | Call BFF with a service token / query DB directly | Forward the user's session token; BFF runs `WithTenant`; SSR never touches Postgres for tenant data |
+| Postgres RLS (write path) | `USING`-only policy; owner role bypasses RLS | Explicit `WITH CHECK`; keep `FORCE ROW LEVEL SECURITY`; non-owner DB role for admin BFF |
+| SendGrid/SMTP | Send from unauthenticated domain; key in client/repo | SPF+DKIM+DMARC on the domain; keys in secret store; scoped keys |
+| Twilio (SMS) | No per-tenant cap; cost runaway on flapping device | Per-tenant send caps + subscription gating before provider call; handle 429 backoff |
+| AI/ADAS-DMS source | Couple alarm emission to attachment upload; swap ADAS/DMS codes | Emit alarm immediately, link attachment later; explicit tested code→type map; unknown codes logged not defaulted |
+| Debezium/CDC (new admin entities) | Add admin tables with no capture; write read models directly | New authoritative tables captured by Debezium; read models projected by consumers only |
 
 ## Performance Traps
 
 | Trap | Symptoms | Prevention | When It Breaks |
 |------|----------|------------|----------------|
-| Unpartitioned raw/position tables | Slow history queries; retention `DELETE` runs for hours; bloat | Time-range partitioning + `DROP PARTITION` retention from day one | ~hundreds of devices over weeks |
-| WAL bloat from CDC + high insert rate | `pg_wal` growth; slot lag; disk alerts | Heartbeat, capture only fanned-out tables, capacity-plan WAL | Connector stall, or quiet captured tables, or fleet growth |
-| Hot-row updates on `device_latest_state` | Autovacuum thrash on a small table | Aggressive per-table autovacuum tuning; consider append-then-view | Continuous at any real device count |
-| Byte-at-a-time TCP framing | High CPU in read loops | Buffered/chunked scanning on `0x7e` split | ~thousands of devices |
-| Per-device timers + goroutines | Timer/goroutine count tracks device count | Sweep-based heartbeat timeout; lean per-conn goroutines | Tens of thousands of timers |
-| Reconnect thundering herd | Postgres connection saturation after gateway restart | Registration rate-limit; expect device jitter/backoff | Any fleet-wide network blip or deploy |
-| Consumer slower than ingest | JetStream pending climbs; messages age out | Independent durable consumers; size `MaxAge`/`MaxBytes`; scale consumers | Sustained ingest > consume rate |
+| Recreate all markers per update | Map jank, flicker, high CPU | Update marker positions in place; viewport cull | Hundreds of vehicles |
+| SVG/Canvas markers for large fleets | Render bottleneck, dropped frames | WebGL map (MapLibre) + clustering | ~Hundreds (Leaflet), 10k+ definitely |
+| Per-second polling of all vehicles | N requests/sec scaling with fleet | SSE one-way push; coalesce updates | Grows linearly with fleet size |
+| Unbounded alert fan-out (email/SMS) | Spend spike, provider 429s, spam-flagging | Per-tenant rate caps + dedup (existing seam) | A single flapping device |
+| SSR rendering full fleet on every nav | Slow page loads, BFF load | Paginate/scope server loads; cache nothing per-tenant in module scope | As fleets and concurrent operators grow |
 
 ## Security Mistakes
 
 | Mistake | Risk | Prevention |
 |---------|------|------------|
-| Query/index without `tenant_id` | Cross-tenant location/telemetry leak (worst-case) | `tenant_id`-leading indexes + RLS + required-tenant repository layer |
-| Persisting telemetry before resolving tenant/device | Mis-attributed or tenant-less data at the source | Resolve `(tenant_id, device_id)` at registration; reject unattributable packets |
-| Weak/derivable device auth code | Spoofed device injects fake telemetry/alarms | Strong per-device auth (PoC's FNV hash of id/plate/phone is guessable — replace); validate registration |
-| Trusting device-reported alarm/position blindly | Spoofed SOS/overspeed triggers false alerts/notifications (real SMS cost) | Authenticate device before accepting events; rate-limit; sanity-bound values |
-| Logging full raw payloads / phone numbers in plaintext logs | PII (vehicle location, SIM/phone) exposure | Redact device phone/PII in structured logs; gate raw-frame hex logging to debug only |
-| Unbounded frame/buffer from a malicious stream | Memory-exhaustion DoS via one connection | Enforce `MaxFrameLen` + read deadlines; close abusive connections |
+| `tenant_id` from a forgeable client value | Cross-tenant data read | Tenant only from validated signed claim, server-side |
+| Module-scoped request state in SSR | Cross-tenant leak under concurrency | All request state in `event.locals` |
+| SSR service token sees all tenants | Server-rendered cross-tenant HTML | Forward user token; BFF runs `WithTenant`; fail closed on missing tenant context |
+| Write RLS policy without `WITH CHECK` | Cross-tenant INSERT/UPDATE | Explicit `WITH CHECK`; FORCE RLS; non-owner role |
+| Tokens in `localStorage` | XSS token theft | httpOnly Secure SameSite cookies |
+| No session rotation on login | Session fixation | Rotate session id on auth |
+| Provider keys in client bundle/repo | Secret exfiltration, abuse | Secret store; never `PUBLIC_*`; scoped keys; rotation |
+| JWKS cached forever / verification skipped to "fix" rotation | Outage or forged-token acceptance | Cache + refresh on unknown `kid`; always verify sig/iss/aud/exp |
+
+## UX Pitfalls
+
+| Pitfall | User Impact | Better Approach |
+|---------|-------------|-----------------|
+| Stale position shown as live | Operator dispatches to a ghost location | Freshness indicator (age of last fix); distinct live/stale/offline states |
+| Empty dashboard from silent RLS-zero-rows | "The product is broken" / data assumed lost | Fail closed with a clear error when tenant context is missing, not silent empties |
+| Wrong alarm label from code mis-map | Operator misjudges a safety event | Tested alarm-type mapping; surface unknown codes explicitly |
+| Admin edit reverts after a consumer runs | "My changes don't save" | Write authoritative source + project via CDC; read-your-write from source |
+| Missed SOS/overspeed email in spam | Safety alert never seen | Authenticate sending domain (SPF/DKIM/DMARC) |
 
 ## "Looks Done But Isn't" Checklist
 
-- [ ] **JT808 codec:** Often missing escaped-checksum and 2019-version handling — verify with a frame whose checksum is `0x7e` and a captured real MC105 frame.
-- [ ] **Segment reassembly:** Often missing out-of-order/missing-fragment handling and TTL eviction — verify with shuffled and dropped fragments, and a never-completed set.
-- [ ] **Idempotent consumer:** Often missing real dedup — verify by delivering the *same* event twice and asserting exactly one effect (one route point, one notification).
-- [ ] **Tenant isolation:** Often missing on at least one query/index — verify two tenants with the **same device_id** stay isolated; grep for `device_id` without `tenant_id`.
-- [ ] **Debezium slot safety:** Often missing heartbeat + WAL cap — verify by stopping the connector and watching WAL stay bounded (slot dropped, not disk filled).
-- [ ] **Retention:** Often missing actual partition dropping — verify a partition older than `retention_days` is dropped, not just `DELETE`d.
-- [ ] **Time handling:** Often missing GMT+8→UTC — verify a known device timestamp lands as correct UTC and trips aren't 8h off.
-- [ ] **Command timeout:** Often missing `expires_at` sweep — verify an un-acked command transitions to `timed_out`, not perpetual `sent`.
-- [ ] **Online/offline:** Often computed from in-memory map — verify a gateway restart doesn't fire false offline alerts.
-- [ ] **NATS retention:** Often mis-sized — verify a consumer down for a deploy window loses no events.
+- [ ] **SSR portal:** Often missing — concurrency-safe tenant scoping; verify with a two-tenant concurrent request test that no module-scoped state leaks.
+- [ ] **SSR → BFF auth:** Often missing — user-token forwarding (not a service token); verify tenant A's page render contains zero tenant-B IDs.
+- [ ] **OIDC claim mapping:** Often missing — rejection of forged/unmapped tenant claims; verify altering the tenant claim fails closed.
+- [ ] **Admin write path:** Often missing — CDC capture of new writes; verify an admin create flows source→Debezium→NATS→consumer→read model (no direct read-model write grant).
+- [ ] **RLS on writes:** Often missing — `WITH CHECK` on writable tables; verify a cross-tenant INSERT/UPDATE is rejected by the DB.
+- [ ] **Live map:** Often missing — staleness/freshness indicator; verify an offline device is visually distinct from a live one.
+- [ ] **Email/SMS:** Often missing — domain auth (SPF/DKIM/DMARC) + per-tenant rate caps; verify deliverability and that a flapping device can't fan out.
+- [ ] **AI/ADAS:** Often missing — alarm emitted independent of attachment; verify a failed attachment upload does not drop the alarm.
 
 ## Recovery Strategies
 
 | Pitfall | Recovery Cost | Recovery Steps |
 |---------|---------------|----------------|
-| Debezium slot filled WAL → Postgres down | HIGH | Drop the slot to free WAL (accept re-snapshot), restart Postgres, recreate connector with heartbeat + `max_slot_wal_keep_size`, add monitoring |
-| Non-idempotent consumer corrupted read model | MEDIUM | Add dedup key; rebuild affected read model by replaying from `device_*_event` source-of-truth tables (DB-first means raw/normalized data survives) |
-| Cross-tenant leak shipped | HIGH | Incident response + notify; add RLS + tenant-leading indexes; audit all queries; rotate trust; the leak itself may be unrecoverable (data already seen) |
-| Unpartitioned giant raw table | MEDIUM–HIGH | Create partitioned table, migrate in batches or partition-attach existing data, swap; do during low traffic |
-| Segment cache memory leak / panic | LOW–MEDIUM | Add TTL + bitset completion + correct key; restart gateway (partials lost — acceptable) |
-| Duplicate notifications sent | LOW (correctness) / reputational | Add `(alert_id, channel)` dedup; can't unsend, but stop the bleed immediately |
-| Wrong timezone backfill | MEDIUM | Re-derive UTC from stored device time + known GMT+8 rule across history; only works if original device time was preserved |
+| SSR shared-state leak shipped | MEDIUM | Audit all `*.server.ts` for module-scoped state; move to `locals`; add concurrency test; rotate any exposed sessions; assess disclosure |
+| SSR used god-mode token | MEDIUM | Replace with user-token forwarding; revoke the service token; re-verify tenant scoping; review access logs for cross-tenant reads |
+| Forgeable `tenant_id` in prod | HIGH | Switch to validated-claim mapping immediately; invalidate sessions; audit for cross-tenant access during exposure window |
+| Direct read-model writes shipped | HIGH | Stop direct writes; introduce authoritative source + outbox/projector; backfill/reconcile read models from authoritative state; re-run CDC |
+| Missing `WITH CHECK` exploited | HIGH | Add `WITH CHECK`; audit affected tables for mis-stamped `tenant_id` rows; correct or quarantine; notify if cross-tenant data written |
+| Email/SMS key leaked | MEDIUM | Rotate key immediately; audit provider logs for abuse; move to secret store; add send caps |
+| Alarm coupled to attachment | LOW | Decouple emission from upload; reprocess recent alarms; reconcile attachments asynchronously |
 
 ## Pitfall-to-Phase Mapping
 
 | Pitfall | Prevention Phase | Verification |
 |---------|------------------|--------------|
-| Escaped-checksum / version / BCD / time codec bugs (1, 9, 10, 11) | Phase 1 (codec) | Unit tests incl. `0x7e` checksum, 2019 frame, leading-zero id, GMT+8→UTC; validate vs captured real MC105 frame |
-| Segment reassembly bugs (2) | Phase 1 (codec) | Out-of-order + dropped-fragment + never-complete tests; no panic, no leak |
-| In-memory-as-truth / restart safety (3) | Phase 1–2 (gateway state, sessions) | Restart gateway mid-flight; commands still route; no false offline |
-| TCP framing guards (12) | Phase 1 (TCP server) | Malicious no-flag stream is bounded; half-open reaped |
-| Tenant isolation (8) | Phase 0–1 (schema, repo, RLS) + all phases | Two-tenants-same-device_id test; grep audit; RLS on |
-| Write amplification / partitioning / retention (5) | Phase 1 (DDL) + Phase 3 (retention) | Partitions exist in first migration; `DROP PARTITION` retention works |
-| Replication slot / WAL / snapshot (4, 14) | Phase 3 (Debezium) | Connector-down test keeps WAL bounded; deliberate `snapshot.mode`; heartbeat on |
-| NATS retention/redelivery sizing (15) | Phase 3 (JetStream) | Consumer-down-during-deploy loses nothing; independent durable consumers |
-| Idempotent consumers (7) | Phase 4 (consumers) | Deliver same event twice → one effect |
-| Postgres-as-queue command dispatch (6) | Phase 5 (command path) | Two pods, one dispatch; `SKIP LOCKED`; `expires_at` honored |
-| Command/response correlation + timeout (13) | Phase 5 (command path) | Out-of-order response maps correctly; un-acked → `timed_out` |
-| High-cardinality fleet scaling (16) | Phase 1–2 + load test | Goroutine/timer growth bounded; reconnect herd survivable |
+| 1. SSR shared-state leak | SvelteKit portal foundation | Two-tenant concurrent request test shows no cross-tenant data |
+| 2. SSR fetch bypasses RLS binding | SvelteKit portal foundation (→ re-verified in OIDC phase) | Tenant-A render contains zero tenant-B IDs; missing tenant context fails closed |
+| 3. Forgeable/mis-mapped `tenant_id` | OIDC/IdP wiring | Forged/unmapped tenant claim rejected |
+| 4. Admin write bypasses database-first/CDC | Admin-portal write-path | Admin create traced source→CDC→NATS→consumer→read model; no read-model write grant |
+| 5. Missing `WITH CHECK` on writes | Admin-portal write-path (same migrations) | DB rejects cross-tenant INSERT/UPDATE |
+| 6. OIDC token storage/CSRF/fixation/JWKS | OIDC/IdP wiring | Tokens in httpOnly cookies; session rotates; key rotation handled |
+| 7. Keycloak realm/org modeling | OIDC/IdP wiring | Single realm + Organizations; org-id→tenant_id map; roles→RBAC |
+| 8. Stale locations / marker churn | Customer-portal live-tracking | Freshness indicator present; in-place marker updates; transport chosen |
+| 9. AI/ADAS coupling + mis-map | AI/ADAS ingestion (gated on settling source) | Alarm survives failed attachment; alarm-type map unit-tested |
+| 10. Email/SMS secrets/rate/deliverability | Real email/SMS provider | Domain authenticated; per-tenant caps; keys in secret store |
 
 ## Sources
 
-- Working PoC at `/home/tonny/jt808-server-go` — direct inspection of real JT808 framing, escaping, version, BCD, and segment-reassembly code (HIGH confidence; bugs 1, 2, 3, 12 are live in that code).
-  - `internal/protocol/packet_codec.go` (escape/unescape/verify, checksum-from-escaped-buffer bug)
-  - `internal/protocol/frame_handler.go` (byte-at-a-time framing, unenforced `MaxFrameLen`)
-  - `internal/protocol/model/header.go` + `segment.go` (version/BCD branching; segment `IsComplete` flaw)
-  - `internal/storage/segment_cache.go` (nil-deref on first fragment, rune-key collision, no TTL)
-  - `internal/protocol/msg_processor.go` (in-memory device/session/geo caches, per-device keepalive timers)
-- README.md gateway table/CDC/subject design and coding rules; PROJECT.md constraints (DB-first, idempotent consumers, tenant-aware).
-- [Is Debezium Eating Your Disk Space? — Medium](https://medium.com/@mohitkundu1212/is-debezium-eating-your-disk-space-here-are-5-ways-to-fix-it-f18b9c007d02)
-- [Optimizing Debezium CDC: Preventing PostgreSQL WAL Accumulation — Medium](https://medium.com/@shimont85/optimizing-debezium-cdc-preventing-postgresql-wal-accumulation-c15a6ab8d854)
-- [Debezium PostgreSQL Replication Slot Issues: Causes and Fixes — Streamkap](https://streamkap.com/resources-and-guides/debezium-replication-slot-issues)
-- [Preventing PostgreSQL Replication Lag with Debezium Heartbeat — DBAGlobe](https://www.dbaglobe.com/2026/03/preventing-postgresql-replication-lag.html)
-- [NATS Redelivery Critical — Synadia](https://www.synadia.com/insights/checks/nats-redelivery-critical)
-- [NATS JetStream Consumers — NATS Docs](https://docs.nats.io/nats-concepts/jetstream/consumers)
-- [NATS JetStream Model Deep Dive — NATS Docs](https://docs.nats.io/using-nats/developer/develop_jetstream/model_deep_dive)
-- [NATS JetStream Playbook: Exactly-Once, Minus the Bloat — Medium](https://medium.com/@hadiyolworld007/nats-jetstream-playbook-exactly-once-minus-the-bloat-02fd9d5a051c)
+- [SvelteKit State management docs](https://svelte.dev/docs/kit/state-management) — module-level/store state is shared on the server; use `event.locals`. HIGH
+- [Avoid shared state on the server in SvelteKit (Goplani)](https://blog.aakashgoplani.in/avoid-shared-state-on-the-server-in-sveltekit) / [DEV mirror](https://dev.to/aakashgoplani/avoid-shared-state-on-the-server-in-sveltekit-be-extra-cautious-when-using-stores-in-ssr-mode-2b99) — SSR singleton store leaks one user's data to another. HIGH
+- [Sharing a global variable across requests is unsafe in SSR (kit #4339)](https://github.com/sveltejs/kit/discussions/4339) — confirms cross-request leak mechanism. HIGH
+- [PostgreSQL Row Security Policies docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) + [CREATE POLICY](https://www.postgresql.org/docs/current/sql-createpolicy.html) — `USING` vs `WITH CHECK`; INSERT needs `WITH CHECK`; FORCE RLS for owners. HIGH
+- [AWS: Multi-tenant data isolation with PostgreSQL RLS](https://aws.amazon.com/blogs/database/multi-tenant-data-isolation-with-postgresql-row-level-security/) — tenant RLS pattern + write-side checks. HIGH
+- [Phase Two: Multi-tenancy options in Keycloak](https://phasetwo.io/blog/multi-tenancy-options-keycloak/) + [Skycloak: Organizations feature](https://skycloak.io/blog/multitenancy-in-keycloak-using-the-organizations-feature/) — realm-per-tenant vs single-realm/Organizations; org id in token via mappers. MEDIUM
+- [MapLibre: optimising performance for large datasets](https://maplibre.org/maplibre-gl-js/docs/guides/large-data/) + [Optimizing Leaflet with many markers](https://medium.com/@silvajohnny777/optimizing-leaflet-performance-with-a-large-number-of-markers-0dea18c2ec99) — SVG/Canvas vs WebGL thresholds; clustering/viewport culling. MEDIUM
+- [SendGrid SPF/DKIM/DMARC + deliverability guide (Twilio)](https://support.sendgrid.com/hc/en-us/articles/17404397687323-Twilio-SendGrid-Support-Deliverability-Guide) — domain auth for transactional mail. MEDIUM
+- [API rate limiting best practices (Zuplo 2026)](https://zuplo.com/learning-center/10-best-practices-for-api-rate-limiting-in-2026) + [GitGuardian API key security](https://blog.gitguardian.com/api-key-security-7/) — per-tenant limits, 429 handling, secret storage/rotation. MEDIUM
+- heitsi `.claude/CLAUDE.md` + `.planning/PROJECT.md` — database-first/CDC invariant, FORCE-RLS read models, `WithTenant`/`SET LOCAL app.tenant_id`, pluggable `Authenticator`/`Sender`/`alert_source` seams, deferred AI-event source decision. HIGH (project ground truth)
 
 ---
-*Pitfalls research for: JT808/JT1078 vehicle telemetry SaaS (DB-first gateway + CDC + NATS + multi-tenant)*
-*Researched: 2026-06-20*
+*Pitfalls research for: heitsi v1.1 — portals + OIDC + admin writes + integrations on a multi-tenant RLS/CDC telematics backend*
+*Researched: 2026-06-23*

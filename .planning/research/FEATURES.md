@@ -1,198 +1,238 @@
 # Feature Research
 
-**Domain:** Multi-tenant vehicle telemetry / fleet-tracking SaaS (GPS telematics + AI dashcam/ADAS-DMS), backend pipeline first
-**Researched:** 2026-06-20
-**Confidence:** MEDIUM-HIGH (domain is mature and well-documented; competitor feature sets are highly convergent; HIGH for what's table stakes, MEDIUM for exact thresholds/algorithms which are implementation choices)
+**Domain:** Multi-tenant fleet-telematics SaaS — v1.1 web portals (SvelteKit admin + customer) + integrations (OIDC, AI/ADAS alarms, real notifications)
+**Researched:** 2026-06-23
+**Confidence:** MEDIUM-HIGH (domain feature landscape HIGH; per-feature backend-gap mapping HIGH from v1.0 artifacts; auth/map implementation choices MEDIUM)
 
-## Orientation
+> **Scope note:** v1.0 already shipped the full backend telemetry pipeline and **read** APIs across three RBAC'd BFFs (admin/customer/mobile) reading FORCE-RLS read models. v1.1 is about (a) putting SvelteKit UIs on those read APIs and (b) the integrations that make the platform production-wired. The hard, novel work here is **admin management = WRITES**, which the current BFFs almost entirely lack (only one command-write route exists on the admin BFF). Every feature below is tagged with its dependency on existing v1.0 read APIs and flagged `NEW-WRITE` / `NEW-READ` where a backend route/read-model does not yet exist.
 
-This is a **mature, convergent domain**. Geotab, Samsara, Motive, GPS Insight, Powerfleet, Fleet Complete, AddSecure, Fleetx and a long tail of JT/T-808-based Chinese-OEM platforms all expose nearly the same feature surface. There is little ambiguity about *what* a fleet telematics product must do — the differentiation is in reliability, video, AI quality, and pricing, not in the feature checklist. The README already enumerates the target feature set precisely; this document categorizes it against the industry baseline and, critically, **separates what the backend-pipeline milestone must deliver from what portal/video milestones add later.**
+---
 
-A milestone tag is attached to every feature:
-- **[PIPELINE]** — belongs in the first (backend-pipeline) milestone: consumer logic, read models, evaluation rules, BFF read APIs.
-- **[PORTAL]** — needs a UI surface (SvelteKit/Flutter) to deliver value; backend may be partially in pipeline, UX is later.
-- **[VIDEO]** — deferred subsystem (live/recorded media path); v1 writes commands only.
+## v1.0 Backend Surface (what the portals can build on today)
+
+Confirmed-existing read/command APIs from MILESTONES.md / PROJECT.md:
+
+| Existing API | BFF | Backs which portal feature |
+|---|---|---|
+| `GET /vehicles/:id/location` (latest) | customer/mobile | live map marker |
+| `GET /vehicles/:id/route` (route points) | customer/mobile | route replay |
+| `GET /vehicles/:id/trips` (trip/stop/idle) | customer/mobile | trip history |
+| `GET /alerts` (list) | customer | alert inbox |
+| `POST /alerts/:id/ack` | customer | acknowledge alert |
+| `GET /devices/:id/health` | customer/mobile | device health |
+| `GET /entitlements` | customer | plan/usage view |
+| video command-write route (skeleton) | **admin only** | (deferred to v2.0) |
+| pluggable `Authenticator` (header dev-auth seam, OIDC drop-in) | all | real login |
+| Notification `Sender` (LogSender default; config-gated SMTP/Twilio) | n/a (consumer) | real email/SMS |
+| `alert_source` deferred seam on alert consumer | n/a (consumer) | AI/ADAS alarm ingestion |
+
+**Critical gap:** there is **no tenant/fleet/vehicle/device/subscription/user CRUD write API today**. The admin portal's reason-to-exist is almost entirely new write endpoints. This is the single largest backend lift in v1.1 and must be planned as backend-write phases, not "just a frontend."
+
+---
 
 ## Feature Landscape
 
 ### Table Stakes (Users Expect These)
 
-Missing any of these makes the product feel broken to a fleet operator. These are non-negotiable for a commercial telematics product — but note that for the *pipeline milestone* the bar is "the data exists, is correct, and is queryable," not "there's a polished screen."
+#### Auth (foundation — blocks both portals)
 
-| Feature | Why Expected | Complexity | Milestone | Notes |
-|---------|--------------|------------|-----------|-------|
-| Live vehicle location (latest position per vehicle) | The single core promise of GPS tracking; competitors push every 1-2s | LOW (backend) | [PIPELINE] | Maintain `device_latest_state` / latest-location read model from `telemetry.position.created`. Idempotent upsert keyed on device/vehicle. Map UI is [PORTAL]. |
-| Route / trip history with replay | Operators verify job completion, disputes, "where was it at 2pm" | MEDIUM | [PIPELINE] for storage+API; [PORTAL] for replay UI | Append position points to route history; expose `GET /vehicles/:id/route-history`. Replay animation is portal. Retention is subscription-gated (`retention_days`). |
-| Trip / stop / idle detection | Raw points are noise; operators think in trips (start→end, duration, distance, idle time) | MEDIUM-HIGH | [PIPELINE] | The genuinely non-trivial pipeline logic. Stop = speed≈0 for N minutes; idle = ignition on + stationary; trip = ignition-on motion segment. Needs hysteresis/debounce to avoid GPS-jitter false trips. Thresholds are config, not hard-coded. |
-| Distance travelled | Billing, utilization, mileage reports | MEDIUM | [PIPELINE] | Accumulate haversine between consecutive valid fixes; filter GPS jumps/outliers or distance inflates badly (classic pitfall). Odometer-from-device preferred when available. |
-| Overspeed alert | First safety alert every customer asks for | LOW-MEDIUM | [PIPELINE] | Threshold per vehicle/fleet (and ideally posted-limit later). Needs sustained-over-N-seconds debounce to avoid spurious single-fix spikes. |
-| Ignition on/off alert | Unauthorized use, after-hours movement, shift tracking | LOW | [PIPELINE] | Edge-detect ignition transition from position/status events. |
-| SOS / panic alert | Driver safety; legally/contractually critical; highest severity | LOW (eval) / HIGH (importance) | [PIPELINE] | Device-originated alarm; must propagate fast and never be dropped. Highest-priority notification path. |
-| Device offline alert | "Is my tracker dead or is the van just parked?" — top support question | MEDIUM | [PIPELINE] | Derived from absence of heartbeat/position past a timeout, not from an inbound event — requires a timer/sweep, not pure event-driven. Design carefully (see pitfall). |
-| GPS-lost alert | Tunnels/garages/jamming/antenna fault; distinguishes "no signal" from "offline" | LOW-MEDIUM | [PIPELINE] | From `gps_fix_status` / satellite count in position/status events. |
-| Network/4G disconnected alert | Connectivity health; SIM/coverage issues | LOW | [PIPELINE] | From `network_status` in status events. |
-| Geofence enter/exit alert | Site arrival/departure, theft zones, route compliance — universally expected | MEDIUM-HIGH | [PIPELINE] eval; [PORTAL] for drawing zones | Point-in-polygon/circle on each position event. Defining geofences needs UI; enforcing them is pipeline. Can be deferred within pipeline milestone if scope-pressed (it depends on zone CRUD). |
-| Alert acknowledge / resolve lifecycle | Operators must triage; an alert with no state is useless at scale | LOW-MEDIUM | [PIPELINE] | `new → acknowledged → resolved` (+ optional `suppressed`). `POST /alerts/:id/acknowledge`. At-a-glance "who's handling it" is the industry norm. |
-| Multi-channel notifications (email / SMS / push) | Alerts must reach humans off-platform | MEDIUM | [PIPELINE] | Consume `alert.created` / `notification.requested`; per-channel delivery with delivery-status tracking. Push needs device token registration (mobile, later) but email/SMS work day one. |
-| Device health snapshot (online, GPS, network, recording, storage, firmware) | Fleet/admin must know which devices are healthy and reporting | MEDIUM | [PIPELINE] | Maintain latest health per device from status events + session state. Surfaced in admin Devices page [PORTAL]. |
-| Subscription tiers with feature + limit entitlements | It's a SaaS; access control by plan is the revenue mechanism | MEDIUM | [PIPELINE] | Enforce `gps_tracking`, `ai_alerts`, `notifications`, `max_vehicles`, `max_devices`, `retention_days`, etc. Entitlement-check API consumed by other services/BFFs. |
-| Multi-tenant isolation | SaaS hard requirement; a tenant leak is fatal commercially | MEDIUM-HIGH | [PIPELINE] | Every event, query, mutation tenant-scoped. Cross-cutting, not a "feature" but a gate on all of the above. |
-| Vehicle/fleet/device/customer management (CRUD) | Can't track what you can't register | MEDIUM | [PORTAL] (admin) | Admin BFF + portal. Pipeline needs the reference tables to exist (tenants/customers/fleets/vehicles/devices) but the management UX is portal-era. |
+| Feature | Why Expected | Complexity | Notes / Backend dep |
+|---|---|---|---|
+| Real OIDC login (Keycloak/Zitadel) replacing header dev-auth | No production SaaS ships header-trust auth; both portals need real sessions | MEDIUM | `Authenticator` seam exists. Portal side: SvelteKit BFF/PKCE confidential flow, tokens server-side, browser holds HTTP-only cookie; `hooks.server.ts` validates/refreshes; `load()` guards. Backend BFFs must verify the IdP JWT (coreos/go-oidc + golang-jwt) and map `tenant_id`/role claims into the existing RLS `WithTenant` context. **NEW: JWT verification middleware replacing header reader.** |
+| Logout / session expiry / token refresh | Basic session hygiene | LOW-MED | Handled in SvelteKit hooks; silent refresh on expiry |
+| Role-gated UI (operator vs customer-admin vs viewer) | Admin portal and customer portal are different audiences; menus/actions differ by role | MEDIUM | Drive from JWT role claim (v1.0 RBAC table already exists). Frontend conditional render + backend authorize on every write |
+
+#### Customer Portal (mostly READS — backed by v1.0 APIs)
+
+| Feature | Why Expected | Complexity | Notes / Backend dep |
+|---|---|---|---|
+| Live map with vehicle markers + status | The #1 reason a fleet customer logs in; "where are my vehicles" | MEDIUM | `GET /vehicles/:id/location`. Leaflet or MapLibre GL; marker per vehicle colored by status (moving/idle/stopped/offline). **NEW-READ likely:** a fleet-wide "all my vehicles latest location" list endpoint — today's API is per-`:id`; polling N vehicles individually won't scale. Add `GET /vehicles/locations` (tenant-scoped batch). |
+| Vehicle status (moving / idle / stopped / offline) | Map is useless without state; users distinguish "parked" from "dead device" | LOW | Derivable from latest location + `vehicle_track_state` + device online_status (all exist in v1.0). May need to surface in the batch endpoint above |
+| Route replay / history | Verify routes, settle disputes, confirm jobs; ~90-day playback is the industry norm | MEDIUM | `GET /vehicles/:id/route` exists. Frontend: render GeoJSON LineString/polyline, scrub/animate marker along keyframes ordered by time |
+| Trip history list (trips/stops/idle) | Operational summaries, timesheet/job verification | LOW-MED | `GET /vehicles/:id/trips` exists; table + map-link UI |
+| Alert inbox + acknowledge | Customers must see and clear overspeed/SOS/ignition/offline alerts | LOW-MED | `GET /alerts` + `POST /alerts/:id/ack` exist. UI: filter by severity/vehicle/status; ack flips lifecycle (RLS WITH CHECK already makes cross-tenant ack a 404) |
+| Device health view | "Is my tracker working?" — GPS/network/recording/storage/firmware | LOW | `GET /devices/:id/health` exists; per-vehicle health badge + detail panel |
+| Plan / entitlements / usage view | Customers want to see their tier and limits (e.g. vehicles used vs max) | LOW | `GET /entitlements` exists. **Possible NEW-READ:** current *usage counts* (vehicles/devices in use) to render "7 of 10 vehicles" — confirm entitlements API returns live counts or add them |
+| Vehicle/fleet picker & search | Even small fleets need to filter; large ones require it | LOW | List/filter UI over the batch locations endpoint |
+
+#### Admin / Operator Portal (mostly WRITES — almost all NEW backend)
+
+| Feature | Why Expected | Complexity | Notes / Backend dep |
+|---|---|---|---|
+| Customer (tenant) CRUD | Operators onboard/edit/suspend paying customers; this is the SaaS control plane | MEDIUM-HIGH | **NEW-WRITE.** No tenant-management write API exists. Create tenant → provision RLS context, seed default plan. Tenant is the root of multi-tenancy; get this right first |
+| Vehicle CRUD + assign to fleet/customer | Operators register vehicles per customer | MEDIUM | **NEW-WRITE.** v1.0 has DB-level composite-FK cross-tenant assignment guards already — writes must honor them. Tenant-scoped |
+| Device CRUD + bind device↔vehicle | Register MC105 serials, bind to a vehicle/tenant; serial is globally unique (per memory) | MEDIUM-HIGH | **NEW-WRITE.** Gateway resolves tenant from globally-unique serial (per MEMORY tenant-resolution model) — device registration must populate that mapping or the gateway drops unregistered devices. This is the link between admin portal and the live pipeline |
+| Fleet/group CRUD | Customers organize vehicles into fleets/depots | LOW-MED | **NEW-WRITE.** Simple tenant-scoped grouping table + CRUD |
+| Subscription / plan assignment | Assign Basic/Pro/Enterprise to a tenant; entitlements gate features | MEDIUM | **NEW-WRITE.** v1.0 has the plan catalog + FORCE-RLS tenant assignment + Check lib (read side). Need a write route to assign/change a tenant's plan. No billing/payment — just plan assignment |
+| User & role management (within a tenant) | Tenant admins invite users and set roles; operators manage operator staff | MEDIUM | **NEW-WRITE.** v1.0 has a thin users+role RBAC table (read). Need invite/create-user, set-role, deactivate. Tenant-scoped; cross-tenant leak here is the worst-case bug |
+| List/search views for all of the above | Operators need to find a customer/device/vehicle fast | LOW-MED | **NEW-READ** admin list endpoints (operator-scoped, can read across tenants for support) — distinct from customer tenant-scoped reads |
+| Device/vehicle status overview (operator-wide) | Operators monitor "how many devices online across all tenants" — the stated success metric | MEDIUM | **NEW-READ.** Operator-scoped aggregate over `device_latest_state`. Ties directly to PROJECT.md success metric (devices reliably online) |
+
+#### Integrations (operational concerns)
+
+| Feature | Why Expected | Complexity | Notes / Backend dep |
+|---|---|---|---|
+| Real email/SMS delivery (SMTP/SendGrid + Twilio) | Alerts that only log are not alerts; production needs real channels | LOW-MED | Providers already coded + config-gated in v1.0; this is **credentials + config + delivery verification**, not new code. Validate dedup/volume-limit behavior with real providers |
+| AI/ADAS-DMS alarm ingestion into alert stream | Safety alarms (fatigue/distraction/FCW/LDW) are a core telematics value driver; backend seam was explicitly deferred | MEDIUM-HIGH | **Settle the AI-event source first** (open decision per MEMORY ai-events-deferred), then wire the `alert_source` seam on the alert consumer. Then surface AI alerts in the same inbox + map. Frontend cost is low once they flow through the existing alert path |
+
+---
 
 ### Differentiators (Competitive Advantage)
 
-Where this product competes. These align with the README's bet on **AI dashcam + reliable pipeline** as the value proposition. Not required to launch the pipeline, but they are why a customer chooses this over a commodity tracker.
+| Feature | Value Proposition | Complexity | Notes / Backend dep |
+|---|---|---|---|
+| Geofences + enter/exit alerts | Most-requested telematics feature after live tracking; arrival/departure/unauthorized-movement alerts | HIGH | **NEW-WRITE + NEW consumer logic.** Define zones (polygon/radius) per tenant; evaluate position events against zones to emit alerts. New read-model table + admin/customer CRUD UI + alert-consumer geofence rule. Real new backend work — treat as its own phase; strong candidate to **defer past v1.1** given the write-API backlog already loaded |
+| AI/ADAS event detail in portal (severity, snapshot if available) | Differentiates on safety; raw AI alarms → actionable safety view | MEDIUM | Depends on AI ingestion landing first. v1.0 has AI tables ready but emission deferred; media/snapshot path is v2.0 video work |
+| Operator-wide fleet-health dashboard (devices online, alert volume, ingestion lag) | Operators care about platform health = the success metric; a real differentiator for ops | MEDIUM | **NEW-READ** aggregates. Pairs with the operator status overview above |
+| Live-ish map updates (short-poll or SSE) | Map that updates without manual refresh feels "real-time" | MEDIUM | Start with simple polling of the batch locations endpoint (5–15s). WebSocket/SSE is an enhancement, not table stakes; avoid over-engineering for v1.1 |
+| Shareable live-tracking link (tokenized, time-boxed) | Common telematics feature for sharing an asset's location with a third party | MEDIUM | Defer; needs a tokened public read path — nice-to-have, not v1.1 |
 
-| Feature | Value Proposition | Complexity | Milestone | Notes |
-|---------|-------------------|------------|-----------|-------|
-| ADAS alarms (forward collision, pedestrian collision, lane departure, headway, front-vehicle-start, virtual bumper) | Active-safety; reduces accidents — the headline AI selling point | LOW for *ingest/lifecycle*, HIGH lives on device | [PIPELINE] | The AI runs **on the MC105 device**; the platform ingests `telemetry.ai_event.created` and runs alert lifecycle + notification. So in-pipeline this is "persist + alert + notify on device-originated AI events," which is genuinely achievable now. |
-| DMS alarms (fatigue/drowsiness, distraction, phone use, smoking, no-seatbelt) | Driver-behavior coaching; insurance/compliance value | LOW (ingest) | [PIPELINE] | Same as ADAS — device-side detection, platform-side lifecycle. README's alarm_type enum already lists these. |
-| Harsh-event detection (harsh braking/accel/cornering) | Standard driver-scorecard input; safety coaching | LOW-MEDIUM | [PIPELINE] | May arrive as device alarm or be derived from accelerometer/position deltas. Prefer device-reported. |
-| Event-linked video clips (AI alarm → short clip auto-uploaded) | The "show me the footage" moment that closes deals; ties AI alarm to evidence | HIGH | [VIDEO] | Deferred. Pipeline only writes `device_video_event` metadata / video commands to `device_command`. Real clip retrieval is the deferred media subsystem. |
-| Live video streaming + on-demand playback/download | Premium monetizable tier; differentiates from GPS-only competitors | HIGH | [VIDEO] | Explicitly deferred. v1 writes start/stop/playback/download commands to `device_command` as a skeleton only. JT1078 relay, stream sessions, S3 clips, subscription gating are the later milestone. |
-| Driver scorecards / safety scoring | Aggregates events into coachable driver ranking | MEDIUM | [PORTAL] | Reporting layer built atop alert + trip data. Defer past pipeline. |
-| Notification rules engine (per-tenant: which alarm types → which channels → which recipients, quiet hours, severity routing) | Lets customers tune signal vs noise; reduces alert fatigue | MEDIUM-HIGH | [PIPELINE] (basic) → [PORTAL] (config UX) | A minimal rule match (severity → channel) belongs in pipeline; rich per-tenant rule editing is portal. |
-| OTA firmware management (version tracking + push upgrade) | Fleet-scale device fleet maintenance | MEDIUM | [PIPELINE] partial | Firmware version is tracked in device health now; `firmware_upgrade` command exists in `device_command`. Orchestrated rollout UI is later. |
-| Remote device commands (reboot, take photo, remote config, set parameters) | Operational control without truck rolls | LOW-MEDIUM | [PIPELINE] | Command persisted → gateway dispatch → response stored. Several command types already enumerated. |
-| Reports & analytics (utilization, mileage, idle cost, alert summaries) | Management/ROI justification for the subscription | MEDIUM | [PORTAL] | Read-model aggregation; defer past pipeline. |
-| Impersonation / customer support tooling (admin views as customer) | Operational efficiency for a solo-operated SaaS | LOW-MEDIUM | [PORTAL] | Admin-era. |
+---
 
 ### Anti-Features (Commonly Requested, Often Problematic)
 
-Document these to prevent scope creep — especially important for a **solo developer** who must protect the pipeline-first focus.
-
 | Feature | Why Requested | Why Problematic | Alternative |
-|---------|---------------|-----------------|-------------|
-| Real video streaming/playback in v1 | "It's a dashcam product, video is the point" | Most complex subsystem (JT1078 relay, stream session lifecycle, S3 clip lifecycle, bandwidth, subscription gating). Sinks the pipeline-first milestone if pulled forward. | Skeleton only: write video commands to `device_command`; defer media path to its own milestone (already decided). |
-| Server-side AI/ADAS/DMS inference | "Add more AI alerts on the backend" | The MC105 already does on-device AI; re-running CV on the server needs the video, GPUs, and the deferred media path. Massive cost, no near-term payoff. | Ingest device-originated AI events; treat the device as the inference edge. |
-| Real-time everything via WebSockets/push to clients in pipeline milestone | "Live map must be instant" | Adds a realtime fan-out layer (gateway, presence, backpressure) before there's a UI to consume it. Premature. | Pipeline maintains fresh read models; polling/SSE on the BFF is fine until a portal proves the need. |
-| Route optimization / dispatch / ETA | Adjacent fleet-management feature competitors bundle | Different problem domain (routing engines, maps/traffic data, order management). Scope explosion away from telemetry core. | Out of scope; integrate a routing provider later only if customers demand it. |
-| OBD-II / CAN engine diagnostics, fuel, fault codes | Generic telematics platforms have it | MC105 is a camera/GPS/AI device, not necessarily an OBD reader; depends on peripheral support. Don't build a diagnostics pipeline you can't feed. | Support only the `device_status_event` fields the MC105 actually emits; add OBD later if hardware supports `custom_peripherals`. |
-| WhatsApp / voice-call / Telegram notifications | "Customers prefer WhatsApp here" | Each channel = provider integration, templates, opt-in/compliance. README already marks WhatsApp "later." | Email/SMS/push first; add channels behind the same notification abstraction once core delivery is proven. |
-| Per-tenant custom alert-rule scripting / DSL | Power users want bespoke logic | Building a safe rule DSL/engine is a project unto itself; YAGNI for first customers | Ship a fixed, well-chosen rule set with configurable thresholds; revisit a rules engine only after real demand. |
-| Hard-deleting telemetry / "unlimited retention free" | Simplicity / customer ask | Telemetry volume is huge; unbounded retention wrecks DB cost and is the thing you're supposed to *monetize* via `retention_days` | Retention enforced by subscription; partition/archive old data; soft policies. |
+|---|---|---|---|
+| Billing / payment checkout in the portal | "Subscriptions" implies paying online | Explicitly out of scope for v1.1 (deferred to v2.0); payment compliance + provider integration is a milestone of its own | Plan **assignment** only (operator sets tier); no money movement |
+| Live/recorded video in the portals | MC105 has JT1078 video; customers will ask | The most complex subsystem (stream sessions, JT1078 relay, S3 clips, gating); explicitly v2.0. v1.0 only writes command skeletons | Leave video UI out; keep the command-write route dormant |
+| WebSocket-everything real-time map | "Real-time" sounds mandatory | Adds connection-state, scaling, reconnect, and backpressure complexity for marginal UX gain at fleet sizes here | Poll the batch latest-location endpoint; add SSE later only if needed |
+| Per-tenant custom roles / fine-grained permission editor | Enterprise buyers ask for it | v1.0 RBAC is a thin role table; a full permission matrix UI is large scope and premature for first portals | Ship a small fixed role set (operator / tenant-admin / viewer); expand later |
+| Flutter mobile app | "We need mobile" | Explicitly deferred to v2.0; mobile BFF contract considered but app built after portals stabilize | Responsive SvelteKit customer portal covers mobile-web for v1.1 |
+| Reports/CSV export, scheduled reports, fuel/ELD/compliance modules | Mature telematics platforms have them | Deep verticals; massive scope creep on a solo build before the portals even exist | Defer; the read models can feed exports later |
+| Map heatmaps / advanced analytics | Looks impressive in demos | No clear v1.1 user need; analytics layer is premature optimization | Defer to post-PMF analytics milestone |
+
+---
 
 ## Feature Dependencies
 
 ```
-Multi-tenant isolation  ──gates──>  [every other feature]
+Real OIDC auth (Authenticator → JWT verify + claim→tenant mapping)
+    └──blocks──> ALL Customer Portal features (no real session, no portal)
+    └──blocks──> ALL Admin Portal features
 
-Gateway raw persistence ──CDC──> NATS events
-        │
-        ├─ telemetry.position.created ──> Tracking (latest location)
-        │                                     └──> Route history ──> Trip/Stop/Idle detection ──> Distance travelled
-        │                                 └──> Overspeed / Ignition / Geofence eval (Alert)
-        │
-        ├─ telemetry.status.created ──> Device Health snapshot
-        │                            └──> Offline / GPS-lost / Network-lost eval (Alert)
-        │
-        ├─ telemetry.alarm.created ───> SOS / harsh-event lifecycle (Alert)
-        │
-        └─ telemetry.ai_event.created ──> ADAS / DMS lifecycle (Alert)
+Admin: Tenant (customer) CRUD            [NEW-WRITE — root of everything]
+    └──requires──> Subscription/plan assignment   (tenant must exist to assign a plan)
+    └──requires──> User & role management         (users belong to a tenant)
+    └──requires──> Vehicle CRUD
+                       └──requires──> Device CRUD + serial bind  [gateway tenant-resolution depends on this]
+                       └──requires──> Fleet/group CRUD
 
-Alert (any rule) ──alert.created──> Notification (email/SMS/push)
-                                         └──requires──> Subscription entitlement check (notifications, ai_alerts)
-                                         └──requires──> (push) mobile device-token registration  [PORTAL/MOBILE]
+Customer: Live map
+    └──requires──> Fleet-wide batch latest-location endpoint  [NEW-READ — per-:id won't scale]
+    └──enhances──> Vehicle status, vehicle picker
 
-Subscription entitlements ──gate──> Tracking retention, AI alerts, notification volume, max vehicles/devices, video
+AI/ADAS ingestion
+    └──requires──> Settle AI-event source decision (open per MEMORY)
+    └──then──> wire alert_source seam
+                  └──then──> AI alerts appear in existing Alert Inbox (low extra cost)
 
-Geofence eval ──requires──> Geofence zone CRUD  [PORTAL]
-Notification rules engine ──requires──> rule config UX  [PORTAL] (minimal default rules OK in pipeline)
+Geofences (differentiator)
+    └──requires──> position event stream (exists) + new zone read-model + alert-consumer rule + CRUD UI
+    └──independent of──> the core CRUD/auth work (can slip to a later milestone)
 
-device_command (video/reboot/firmware) ──> Gateway command dispatcher ──> device  [dispatch in PIPELINE; video media path in VIDEO]
+Real email/SMS  ──independent──> (config + creds only; can land any time)
 ```
 
 ### Dependency Notes
 
-- **Everything requires multi-tenant isolation first:** tenant context must thread through events and read models from day one; retrofitting it is a rewrite.
-- **All consumers require the gateway → CDC → NATS spine working** before any feature logic delivers value. The pipeline itself is the foundational dependency.
-- **Trip/stop/idle and distance require route history**, which requires latest-location, which requires position events. Build this chain in order.
-- **Offline/GPS-lost/network alerts depend on device health + session state**, and offline detection specifically requires a **timer/sweep mechanism** (absence-of-event), not pure event consumption — a structural dependency that influences how the alert service is built.
-- **Notifications depend on both Alert (source) and Subscription (entitlement + volume limits)**; push additionally depends on mobile token registration, which is a later milestone — so email/SMS are the pipeline-era channels.
-- **Geofence enforcement depends on zone definitions** (portal CRUD); the evaluation is pipeline-ready but has no data without the zones. Either ship zone CRUD minimally in the admin BFF or defer geofence to the portal milestone.
-- **Video commands** can be persisted/dispatched in the pipeline milestone, but they produce nothing useful until the deferred media subsystem exists — keep them as a write-only skeleton to avoid implying capability.
+- **OIDC blocks everything:** both portals are gated on replacing the header dev-auth with real JWT-verifying middleware. Plan auth as the first v1.1 phase.
+- **Tenant CRUD is the root write:** plan assignment, users, vehicles, and devices all hang off a tenant existing. Sequence admin writes tenant → plan/users → vehicles → devices.
+- **Device registration links portal to pipeline:** the gateway drops telemetry from unregistered serials (per MEMORY tenant-resolution model). Device CRUD is what makes a real MC105 actually appear on the customer map — it is the load-bearing admin feature for end-to-end value, not a back-office nicety.
+- **Batch latest-location is a real new read:** the live map cannot be built on the per-`:id` endpoint alone; flag `GET /vehicles/locations` (tenant-scoped) as required NEW-READ.
+- **AI ingestion is gated on a product decision, not code:** the `alert_source` seam exists; the blocker is choosing the AI-event source. Resolve that before scheduling the wiring.
+
+---
 
 ## MVP Definition
 
-### Launch With (v1 — Backend Pipeline Milestone)
+### Launch With (v1.1)
 
-The bar: telemetry from a real MC105 lands, is normalized, propagates via CDC→NATS, and is reflected as correct location, alerts, device health, and notifications — queryable via read-model BFF APIs, tenant-isolated, idempotent.
+The minimum to make the shipped pipeline *usable and production-wired*:
 
-- [ ] Gateway: JT/T 808 ingest, raw-first persistence, normalization, session/online-offline tracking, command persist+dispatch — *the spine; everything depends on it*
-- [ ] Debezium CDC → NATS JetStream by event type — *propagation*
-- [ ] Tracking: latest location + route history + trip/stop/idle + distance — *core promise*
-- [ ] Alert: overspeed, ignition, SOS, offline, GPS-lost, network-lost, ADAS/DMS ingest + lifecycle (ack/resolve) — *safety value*
-- [ ] Device Health: latest snapshot (online, GPS, network, recording, storage, firmware) — *operability*
-- [ ] Subscription: plans + feature/limit entitlement enforcement API — *the revenue gate*
-- [ ] Notification: email + SMS with delivery tracking + subscription volume limits — *alerts reach humans*
-- [ ] Tenant-aware RBAC foundation — *isolation gate*
-- [ ] BFF read APIs (admin/customer/mobile) reading read models only — *consumption surface*
-- [ ] JT808 simulator harness — *test the real protocol path without bench hardware*
+- [ ] **Real OIDC auth** (both portals + backend JWT verify, claim→tenant mapping) — blocks all portal work
+- [ ] **Customer portal core reads:** live map (needs batch latest-location NEW-READ), route replay, trip history, alert inbox + ack, device health, entitlements — all on existing v1.0 APIs
+- [ ] **Admin portal core writes:** tenant CRUD, device CRUD + serial bind, vehicle CRUD, plan assignment, user/role management — all **NEW-WRITE**; device-bind is the link that makes a real device appear on the map
+- [ ] **Real email/SMS delivery** — creds/config + verify (code exists)
+- [ ] **AI/ADAS ingestion** — *if* the source decision is settled in time; else defer the wiring (frontend already covered by the alert inbox)
 
-### Add After Validation (v1.x — Portal Milestone)
+### Add After Validation (v1.x)
 
-- [ ] Real-time map + route replay UI — *trigger: pipeline data proven correct, need a face for it*
-- [ ] Geofence zone CRUD + enforcement — *trigger: customers ask for site alerts*
-- [ ] Admin/customer/mobile portals (device/customer/vehicle management, alert triage UI, notification settings) — *trigger: onboard first paying tenant*
-- [ ] Push notifications + mobile token registration — *trigger: mobile app exists*
-- [ ] Reports/analytics, driver scorecards, notification rules editor — *trigger: operators want signal tuning + ROI reporting*
-- [ ] OTA firmware rollout UX — *trigger: device fleet large enough that manual is painful*
+- [ ] **Geofences + zone alerts** — high-value differentiator but a full new write+consumer+UI slice; add once core CRUD/portals are proven
+- [ ] **Operator-wide fleet-health dashboard** (devices online, alert volume, ingestion lag) — ties to the success metric; NEW-READ aggregates
+- [ ] **Live-ish map updates via SSE** — only if polling proves insufficient
+- [ ] **Fleet/group hierarchy & richer filtering** beyond a flat list
 
-### Future Consideration (v2+ — Video & Beyond)
+### Future Consideration (v2.0+)
 
-- [ ] Live video streaming (JT/T 1078 relay, stream sessions) — *defer: most complex subsystem*
-- [ ] Recorded playback + download + event-linked clips to S3 — *defer: media lifecycle + storage cost + subscription gating*
-- [ ] Additional notification channels (WhatsApp, voice) — *defer: per-channel integration cost*
-- [ ] Advanced analytics / predictive maintenance / OBD diagnostics — *defer until PMF and hardware support confirmed*
+- [ ] **Live/recorded video** (JT1078 media path) — already out of scope, most complex subsystem
+- [ ] **Flutter mobile app** — deferred; responsive web covers v1.1
+- [ ] **Billing/payment checkout** — deferred; plan assignment only in v1.1
+- [ ] **Custom role / permission-matrix editor** — fixed role set first
+- [ ] **Reports/exports, analytics, compliance/ELD modules** — post-PMF
+- [ ] **Shareable tokenized tracking links** — nice-to-have
+
+---
 
 ## Feature Prioritization Matrix
 
 | Feature | User Value | Implementation Cost | Priority |
-|---------|------------|---------------------|----------|
-| Gateway raw-first ingest + normalization | HIGH | HIGH | P1 |
-| CDC → NATS propagation | HIGH | MEDIUM | P1 |
-| Latest location read model | HIGH | LOW | P1 |
-| Route history + trip/stop/idle + distance | HIGH | HIGH | P1 |
-| Overspeed / ignition / SOS alerts | HIGH | LOW-MEDIUM | P1 |
-| Offline / GPS-lost / network alerts | HIGH | MEDIUM | P1 |
-| ADAS/DMS event ingest + lifecycle | HIGH | LOW (ingest) | P1 |
-| Alert ack/resolve lifecycle | HIGH | LOW-MEDIUM | P1 |
-| Device health snapshot | HIGH | MEDIUM | P1 |
-| Subscription entitlement enforcement | HIGH | MEDIUM | P1 |
-| Email/SMS notifications + delivery tracking | HIGH | MEDIUM | P1 |
-| Tenant isolation / RBAC foundation | HIGH | MEDIUM-HIGH | P1 |
-| Geofence enforcement | HIGH | MEDIUM-HIGH | P2 (needs zone CRUD) |
-| Notification rules engine | MEDIUM-HIGH | MEDIUM-HIGH | P2 |
-| Portals (map/triage/management UI) | HIGH | HIGH | P2 |
-| Push notifications | MEDIUM | MEDIUM | P2 |
-| OTA firmware rollout | MEDIUM | MEDIUM | P2 |
-| Reports / driver scorecards | MEDIUM | MEDIUM | P2 |
-| Live video streaming | HIGH | HIGH | P3 |
-| Recorded playback / event clips | HIGH | HIGH | P3 |
-| WhatsApp / voice channels | LOW-MEDIUM | MEDIUM | P3 |
+|---|---|---|---|
+| Real OIDC auth (portals + backend) | HIGH | MEDIUM | P1 |
+| Customer live map (+ batch latest-location NEW-READ) | HIGH | MEDIUM | P1 |
+| Alert inbox + ack | HIGH | LOW-MED | P1 |
+| Admin: tenant CRUD (NEW-WRITE) | HIGH | MED-HIGH | P1 |
+| Admin: device CRUD + serial bind (NEW-WRITE) | HIGH | MED-HIGH | P1 |
+| Admin: vehicle CRUD (NEW-WRITE) | HIGH | MEDIUM | P1 |
+| Admin: plan assignment (NEW-WRITE) | MEDIUM | MEDIUM | P1 |
+| Admin: user/role management (NEW-WRITE) | HIGH | MEDIUM | P1 |
+| Route replay / trip history | HIGH | MEDIUM | P1 |
+| Device health view | MEDIUM | LOW | P1 |
+| Entitlements/usage view | MEDIUM | LOW | P1 |
+| Real email/SMS delivery | HIGH | LOW-MED | P1 |
+| AI/ADAS ingestion + portal surfacing | HIGH | MED-HIGH (gated on source decision) | P1/P2 |
+| Geofences + zone alerts | HIGH | HIGH | P2 |
+| Operator fleet-health dashboard | MEDIUM | MEDIUM | P2 |
+| Live-ish map (SSE) | MEDIUM | MEDIUM | P3 |
+| Video / mobile / billing | HIGH | HIGH | P3 (v2.0) |
 
-**Priority key:** P1 = pipeline milestone (launch). P2 = portal milestone. P3 = video/future milestone.
+**Priority key:** P1 = must have for v1.1 launch · P2 = add after core validated · P3 = future/deferred.
+
+---
 
 ## Competitor Feature Analysis
 
-| Feature | Geotab / Samsara / Motive | JT808 Chinese-OEM platforms (closest analog) | Our Approach |
-|---------|---------------------------|----------------------------------------------|--------------|
-| Live tracking | Real-time map, 1-2s updates | Web/app map, polling | Read-model latest location; map deferred to portal; keep update latency low in pipeline |
-| Trip/stop/idle | Mature, server-derived | Often device-reported; mixed quality | Server-derived in Tracking with debounce; treat as core pipeline logic |
-| AI ADAS/DMS | Premium add-on, on-edge AI | Native to MC105-class devices | Lean into device-side AI; platform = ingest + lifecycle + notify (our differentiator, cheaply) |
-| Alert lifecycle | Ack/resolve, escalation, rule engine | Often basic alarm list | Ack/resolve in pipeline; escalation/rules-engine deferred to portal |
-| Device health/OTA | Full health dashboard + OTA | Health + remote config/upgrade commands | Health snapshot in pipeline; OTA command persisted now, rollout UX later |
-| Video | Live + cloud clips (premium tier) | JT1078 streaming, SD playback | Deferred subsystem; command skeleton only in v1 |
-| Subscription gating | Tiered plans/seats | Often per-device licensing | Feature+limit entitlements enforced centrally; the monetization spine |
+| Feature | Samsara / Motive | Geotab / Wialon / Fleetio | Our Approach (v1.1) |
+|---|---|---|---|
+| Live map + status | Real-time map, status colors, clustering | Same; Wialon/Traccar open-stack equivalents | Leaflet/MapLibre + batch latest-location endpoint, poll 5–15s |
+| Route replay | ~90-day playback, speed/stops | 90-day history standard | Render route polyline + scrub from existing `GET /route` |
+| Alerts | Real-time push, configurable rules | Rule engine + geofence alerts | v1.0 alert types in an inbox + ack; rule config deferred |
+| Geofences | Core feature, unlimited zones | Core feature | Differentiator — defer to v1.x as a dedicated slice |
+| RBAC / multi-tenant | Custom roles, record sets (Fleetio) | Tenant-scoped roles | Fixed role set (operator/tenant-admin/viewer) over v1.0 RBAC table |
+| Subscriptions/billing | In-app billing | In-app billing | Plan **assignment** only; no payments (v2.0) |
+| AI/ADAS dashcam | Major selling point (DMS/ADAS) | Add-on / integrations | Ingest AI alarms into existing alert path; video deferred to v2.0 |
+
+---
 
 ## Sources
 
-- Fleet GPS/telematics table-stakes feature surveys — Geotab, Samsara, Motive, GPS Insight, Powerfleet/Fleet Complete, Radius product pages (live tracking 1-2s, geofencing, trip history/replay, driver behavior, multi-channel alerts) — MEDIUM confidence (vendor marketing, but highly convergent across vendors)
-- AI dashcam / ADAS-DMS feature surveys — Geotab video telematics, AddSecure Video Plus, Fleetx, Skywonder, Ambarella (on-edge AI), Tramigo (ADAS: FCW/pedestrian/lane-departure/headway; DMS: fatigue/distraction/phone/smoking; auto-clip on event) — MEDIUM
-- Device health / connectivity / OTA norms — Powerfleet, Samsara, Motive, Oxmaint commissioning checklist, GRS IoT diagnostics (online/offline, GPS fix, SIM/APN, firmware, OTA, last-seen) — MEDIUM
-- Alert-management lifecycle norms — SIGNL4, OpsRamp, ManageEngine, AlertOps (acknowledge/suppress/resolve, escalation, false-alarm exclusion, notification-until-action) — MEDIUM (adjacent IT-alerting domain; lifecycle patterns transfer directly)
-- Internal: `.planning/PROJECT.md`, `README.md` (service responsibilities, gateway tables, alarm_type enum, entitlements list, CDC subjects, deferral decisions) — HIGH confidence (authoritative project intent)
+- Fleet telematics customer-portal feature norms (live map, ~90-day route replay, real-time alerts, geofencing, diagnostics dashboard) — Samsara, Motive, MeTel, eFleets, GTS Fleet. Confidence: MEDIUM-HIGH (consistent across vendors)
+  - https://www.samsara.com/products/telematics
+  - https://helpcenter.gomotive.com/hc/en-us/articles/30921412359581-Fleet-View-Live-Tracking
+  - https://gomotive.com/products/features/fleet-telematics/
+- Multi-tenant RBAC + tenant-admin management patterns (tenant-scoped authz, owner/admin/billing/member roles, custom roles, record sets) — Fleetio, WorkOS, EnterpriseReady, LoginRadius. Confidence: HIGH
+  - https://www.fleetio.com/blog/new-roles-permissions-system
+  - https://workos.com/blog/how-to-design-multi-tenant-rbac-saas
+  - https://www.enterpriseready.io/features/role-based-access-control/
+- SvelteKit OIDC BFF pattern (PKCE, HTTP-only cookies, hooks.server.ts middleware, route guards, Keycloak) — phasetwo.io, authjs.dev, sveltekit-oidc. Confidence: MEDIUM
+  - https://phasetwo.io/docs/securing-applications/sveltekit/
+  - https://authjs.dev/reference/sveltekit
+  - https://github.com/tushar10sh/sveltekit-oidc
+- Web live-map tech (Leaflet/MapLibre, marker clustering, polling vs WebSocket, polyline/replay) — leaflet-realtime, PubNub, Radar. Confidence: MEDIUM
+  - https://github.com/perliedman/leaflet-realtime
+  - https://www.pubnub.com/blog/tracking-streaming-realtime-vehicle-location-map/
+- heitsi v1.0 artifacts (existing read/command APIs, BFF split, RLS, RBAC table, alert_source seam, Notification Sender) — `.planning/PROJECT.md`, `.planning/MILESTONES.md`. Confidence: HIGH (ground truth)
+- heitsi MEMORY (globally-unique serial → tenant resolution; AI-event source open decision) — auto-memory. Confidence: HIGH
 
 ---
-*Feature research for: multi-tenant vehicle telemetry / fleet-tracking SaaS (backend pipeline first)*
-*Researched: 2026-06-20*
+*Feature research for: fleet-telematics SaaS web portals + integrations (heitsi v1.1)*
+*Researched: 2026-06-23*

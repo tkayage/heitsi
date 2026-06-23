@@ -1,174 +1,180 @@
 # Project Research Summary
 
 **Project:** heitsi — Vehicle Telemetry SaaS Platform
-**Domain:** Multi-tenant vehicle telemetry / fleet-tracking SaaS (JT/T 808 + JT/T 1078 ingestion, database-first gateway, CDC → NATS event pipeline)
-**Researched:** 2026-06-20
-**Confidence:** HIGH (core pipeline + architecture), MEDIUM (auth specifics, a few peripheral library picks, exact alert thresholds)
+**Domain:** Multi-tenant fleet-telematics SaaS — v1.1 "Integrations + Web Portals" (SvelteKit portals + OIDC + AI/ADAS ingestion + real notifications on a shipped Go/CDC/NATS backend)
+**Researched:** 2026-06-23
+**Confidence:** HIGH
 
 ## Executive Summary
 
-heitsi is a backend-pipeline-first build of a mature, convergent product category: GPS/AI-dashcam fleet telematics. The expert consensus is unambiguous about *what* the product does (live location, trips/idle, overspeed/SOS/geofence alerts, device health, subscription gating, multi-channel notifications) — competitors (Geotab, Samsara, Motive, and the JT808 Chinese-OEM platforms) expose nearly identical feature surfaces. Differentiation lives in reliability, AI quality, and video, not the feature checklist. The strategic bet is correct and well-supported: lean on **on-device AI (MC105)** for ADAS/DMS detection and make the platform's job ingest + lifecycle + notify, which is cheaply achievable in the pipeline milestone.
+v1.1 is a **subsequent-milestone integration study, not a greenfield build.** The v1.0 telemetry spine is shipped and end-to-end verified: device → database-first gateway → Debezium CDC → NATS JetStream → idempotent tenant-aware consumers → FORCE-RLS read models → three RBAC'd BFFs. Every one of the four v1.1 capabilities (real OIDC, admin management, AI/ADAS ingestion, real email/SMS) was deliberately built as a **dormant seam** in v1.0 — a pluggable `Authenticator`, the `alert_source` column + reserved `telemetry.ai_event.created` subject + `device_ai_event` table, and a config-gated `Sender` (go-mail/twilio-go already coded). The research converges on one theme: **v1.1 activates seams and adds two SvelteKit frontends; it does not redesign the spine, and it must not re-introduce infrastructure the backend already owns** (no new broker, no Node API layer, no second auth system, no JT1078 media path).
 
-The recommended approach is a **database-first, CDC-fed, event-driven pipeline** with one strict rule: the Go gateway is the *only* writer of raw telemetry, and customer-facing APIs read *only* from per-service read models. The spine is `MC105 → JT808/1078 codec → Postgres (raw-then-normalized in one tx) → Debezium Server → NATS JetStream → idempotent durable consumers → BFF read models`. The single most important architectural decision is using **Debezium Server with its native `nats-jetstream` sink** (not Kafka + Kafka Connect) — this eliminates a Kafka cluster and any custom bridge code. The stack is deliberately stdlib-leaning and low-operational-surface for a solo developer: Go 1.24+, Chi, pgx v5 + sqlc, goose, Postgres 16, NATS JetStream, slog, env-based config. A PoC at `/home/tonny/jt808-server-go` proves the protocol path but its in-memory/session model must NOT be carried forward verbatim.
+The single genuinely new architectural surface is the **admin WRITE path.** Today the backend is read-only except one command-write route; the admin portal's reason to exist is CRUD over customers/fleets/vehicles/devices/users/subscriptions. The settled answer: writes go to **`gateway.*` reference tables** (tenant-scoped, NOT read models) inside one `WithTenant` transaction, following the existing `CreateCommand` template, with `tenant_id` passed explicitly as a sqlc param; subscription assignment additionally writes an `outbox_event` so CDC propagates it to `read_model.tenant_subscription`. The portals are two SvelteKit 2 + Svelte 5 SSR apps (admin-portal → admin-bff, customer-portal → customer-bff) with MapLibre GL for live tracking; the customer portal is almost entirely buildable on v1.0 reads plus **one** new batch endpoint `GET /vehicles/locations` (per-`:id` polling won't scale a live map).
 
-The risks are concrete and mostly known. The codec carries **live bugs in the PoC** (escaped-checksum off-by-one, segment-reassembly nil-deref/false-complete/no-TTL) that must be fixed forward, not inherited. The CDC layer's classic failure mode — a Debezium replication slot growing WAL until Postgres fills its disk and takes down the whole platform — must be mitigated from day one with heartbeat + `max_slot_wal_keep_size` + slot-lag monitoring. Because both Debezium→NATS and JetStream are **at-least-once**, every consumer must be idempotent on a stable `event_id` or duplicate alerts/SMS and corrupted aggregates are guaranteed. And in a multi-tenant SaaS, a single query/index missing `tenant_id` is the worst-case incident (cross-tenant location leak) — mitigated with tenant-leading indexes, a required-tenant repository layer, and RLS as a backstop. High-volume position inserts demand time-partitioning in the *first* migration; retrofitting it later is painful.
+The dominant risk is **regression of two already-working invariants** — tenant isolation and database-first/CDC — introduced by the new SSR layer and the new write path. The four highest-blast-radius pitfalls are all cross-tenant-leak or invariant-break vectors: (1) module-scoped state in SvelteKit `*.server.ts` (process-wide singleton → cross-tenant leak), (2) SSR fetching the BFF with a god-mode service token instead of forwarding the user's session, (3) `tenant_id` taken from a forgeable header/claim rather than a JWKS-verified token, and (4) the admin write path writing read models directly (un-replayable, races CDC) or shipping write RLS policies without `WITH CHECK`. The Go BFF must remain the authoritative tenant boundary — derive `tenant_id` only from the verified JWT, never from a portal-set header. The other notable risk is **protocol/product uncertainty in AI/ADAS**: the AI-event *source* is an open decision (per project memory) and the active-safety byte layout is MEDIUM confidence — both resolved by a golden-frame spike against a real MC105 ADAS/DMS frame before wiring, mirroring the v1.0 codec-validation approach. AI/ADAS in v1.1 ingests *alarm metadata* over JT808 only; the attachment/media path is deferred v2.0 video.
 
 ## Key Findings
 
 ### Recommended Stack
 
-The stack favors boring, well-documented, stdlib-adjacent choices to minimize operational surface for a solo developer building a real commercial product. The non-trivial decision — bridging Postgres CDC to NATS — is solved by Debezium Server's first-party NATS JetStream sink, avoiding Kafka entirely. The native sink derives subjects from the table (`{prefix}.{schema}.{table}`) and does not split by operation, so the desired business subjects (`telemetry.position.created`) are produced via either an **Outbox table + Outbox Event Router SMT** (recommended for the rich event envelope and exact subjects) or **SMT topic-rewrite** on the normalized tables — both keep zero custom bridge code. See STACK.md.
+v1.1 adds **frontend + integration wiring only**; the Go backend (Chi/pgx/sqlc/goose/NATS/Debezium/slog) is shipped and frozen. New pieces are two SvelteKit apps, an OIDC IdP, a map stack, and the activation (credentialing) of already-coded backend seams. The "What NOT to Add" discipline is load-bearing — it prevents re-introducing a broker, a Node backend, client-side token storage, or a JT1078 media stack the platform either already has or has explicitly deferred. See `.planning/research/STACK.md`.
 
-**Core technologies:**
-- **Go 1.24+**: gateway + all services — spec mandate; great concurrency for a TCP gateway fanning thousands of device sockets; static binaries.
-- **Chi v5 + net/http**: BFF/health/readiness routing — zero framework lock-in; BFFs serve read models so Gin's binding adds no value.
-- **PostgreSQL 16 + pgx v5 + sqlc**: gateway DB, read models, all state — logical replication enables CDC; sqlc gives compile-checked SQL with no ORM cost on the hot path; `pgx COPY` for batch inserts.
-- **goose v3**: plain-SQL embeddable migrations — simplest mental model for solo ops.
-- **Debezium Server 3.5.x (`nats-jetstream` sink)**: CDC from gateway tables — native NATS sink, no Kafka, no custom bridge (the big de-risk).
-- **NATS Server 2.11.x + JetStream (nats.go `jetstream` pkg)**: durable, replayable transport — pull consumers + explicit ack = foundation for idempotent at-least-once processing.
-- **slog / caarlos0/env / coreos/go-oidc + golang-jwt v5**: logging / config / auth — converged stdlib defaults; standard OIDC discovery + JWT claim → tenant context.
+**Core technologies (NEW for v1.1):**
+- **Svelte 5.55+ / SvelteKit 2.57+ / Vite 6**: two SSR portals — `hooks.server.ts` + `event.locals` is exactly where OIDC terminates server-side and tokens stay off the client. (HIGH)
+- **MapLibre GL JS 5.24 + svelte-maplibre-gl 0.1.6**: WebGL vector map for live tracking + route history; WebGL handles many moving markers where Leaflet's SVG/Canvas bottlenecks. Pin the pre-1.0 wrapper; imperative MapLibre is the fallback. (HIGH; wrapper MEDIUM long-term)
+- **Zitadel (self-hosted, Docker)**: OIDC IdP behind the existing `Authenticator` seam — Go binary, low-RAM, native multi-tenancy ("organizations") maps cleanly to tenants; standard OIDC discovery consumed unchanged by the already-chosen `coreos/go-oidc` + `golang-jwt/jwt`. (HIGH; Keycloak is the equal-footing alternative — both are standard OIDC, so the backend seam is unchanged either way)
+- **@auth/sveltekit (Auth.js)** (or hand-rolled **arctic + oslo**): OIDC relying-party flow in SvelteKit; either way the server-side HttpOnly-cookie + `event.locals` pattern is identical. (HIGH)
+- **go-mail 0.6.2 + twilio-go 1.20**: real SMTP + SMS behind the existing config-gated `Sender` — **credentials + config only, not new code.** (HIGH)
+- **In-house JT808 active-safety codec extension**: decode 0x64 (ADAS) / 0x65 (DSM) additional-info blocks in the `0x0200` location report; no Go library exists, build fresh in the gateway, reference `yezhihao/jt808-server` (Su/Yue profiles) as spec only. (message IDs HIGH; byte layout MEDIUM — spike required)
+
+**Already-planned backend deps that v1.1 only *activates* (not new):** `coreos/go-oidc/v3`, `golang-jwt/jwt/v5`, `aws-sdk-go-v2` (S3/R2, for later attachment reuse).
 
 ### Expected Features
 
-This is a mature domain; the README already enumerates the target features precisely. The key synthesis is the **milestone split**: for the pipeline milestone the bar is "data exists, is correct, and is queryable," not "there's a polished screen." See FEATURES.md.
+The hard, novel work is **admin management = WRITES** (the current BFFs almost entirely lack them). The customer portal is mostly READS on existing v1.0 APIs. See `.planning/research/FEATURES.md`.
 
-**Must have (table stakes — [PIPELINE] milestone):**
-- Live latest-location read model — the single core promise of GPS tracking.
-- Route history + trip/stop/idle detection + distance travelled — the genuinely non-trivial pipeline logic (needs hysteresis/debounce, GPS-jump filtering).
-- Alerts: overspeed, ignition, SOS/panic, offline, GPS-lost, network-lost, plus ADAS/DMS ingest — with ack/resolve lifecycle.
-- Device health snapshot (online, GPS, network, recording, storage, firmware).
-- Subscription tiers with feature + limit entitlement enforcement — the revenue gate.
-- Email/SMS notifications with delivery tracking + subscription volume limits.
-- Multi-tenant isolation + tenant-aware RBAC — a gate on everything, not a feature.
+**Must have (table stakes, v1.1 launch):**
+- **Real OIDC auth** (both portals + backend JWT verify + claim→tenant mapping) — blocks ALL portal work, plan first
+- **Customer portal core reads:** live map (needs **NEW-READ** `GET /vehicles/locations` batch endpoint), route replay, trip history, alert inbox + ack, device health, entitlements — all on existing v1.0 reads
+- **Admin portal core writes:** tenant CRUD (root of everything), device CRUD + serial-bind (the link that makes a real MC105 appear on the map), vehicle CRUD, plan assignment, user/role management — all **NEW-WRITE**
+- **Real email/SMS delivery** — credentials/config + verification (code exists)
+- **AI/ADAS ingestion** — *if* the source decision is settled in time; else defer the wiring (alert inbox already covers the frontend)
 
-**Should have (competitive — mostly [PIPELINE] ingest, UX later):**
-- ADAS/DMS alarm ingest + lifecycle (device does the AI; platform persists + alerts + notifies) — the headline differentiator, cheaply achievable now.
-- Remote device commands (reboot, photo, config) via persist-then-dispatch.
-- Geofence enforcement (eval is pipeline-ready; needs zone CRUD UI → P2).
-- Notification rules engine (minimal severity→channel default in pipeline; rich config → portal).
+**Should have (competitive differentiators, v1.x after validation):**
+- Geofences + enter/exit alerts — highest-value differentiator but a full new write+consumer+UI slice; **defer past v1.1** given the write-API backlog already loaded
+- Operator-wide fleet-health dashboard (devices online / alert volume / ingestion lag) — ties directly to the stated success metric; NEW-READ aggregates
+- Live-ish map updates via SSE — only if polling (5–15s) proves insufficient
 
-**Defer (v2+):**
-- Live video streaming + recorded playback + event-linked clips (JT1078 relay, stream sessions, S3 lifecycle) — most complex subsystem; v1 writes video commands as a write-only skeleton.
-- Portals/map/replay UI, push notifications, reports/scorecards, OTA rollout UX — portal milestone.
-- WhatsApp/voice channels, OBD diagnostics, route optimization, server-side AI inference — explicit anti-features for the pipeline-first focus.
+**Defer (v2.0+):**
+- Live/recorded video (JT1078 media path) — most complex subsystem, explicitly out of scope
+- Flutter mobile app — responsive web covers v1.1
+- Billing/payment checkout — plan **assignment** only in v1.1, no money movement
+- Custom role / permission-matrix editor — ship a fixed role set (operator/tenant-admin/viewer)
+- Reports/CSV export, analytics, ELD/compliance, shareable tracking links
 
 ### Architecture Approach
 
-A strict one-way, CDC-fed event pipeline with a hard CQRS boundary: the gateway is the sole writer of gateway tables; each processing service owns its read-model store; BFFs read read models only and never touch gateway raw/event tables. Six patterns govern it: (1) database-first raw-then-normalized in one transaction before device ACK; (2) CDC via Debezium Server → NATS (no Kafka); (3) idempotent durable consumers with a `processed_event` dedup table; (4) a versioned event envelope in `packages/shared-events`; (5) command persist-then-dispatch (no service ever calls a device directly); (6) CQRS read-model separation. See ARCHITECTURE.md.
+The pipeline and three BFFs already exist; the job is to attach four capabilities at their pre-built seams while preserving every invariant. Two SSR SvelteKit apps sit at the edge as OIDC relying parties (HttpOnly session cookie), forwarding the access token as `Authorization: Bearer` to their respective Go BFF; the BFF's new `OIDCAuthenticator` drops into the existing `Authenticator` interface and verifies the JWT (go-oidc discovery + cached JWKS), extracting `tenant_id`/`role` claims with **zero change** to `TenantContext`, `RequireRole`, `WithTenant`, or any handler. See `.planning/research/ARCHITECTURE.md`.
 
 **Major components:**
-1. **Device Gateway (Go)** — decode JT808/1078, persist raw then normalized in one tx, track sessions/online-state, fast-ACK, dispatch persisted commands. Sole writer of gateway DB.
-2. **Gateway DB (Postgres, `wal_level=logical`)** — durable source of truth; append-only event tables acting as the CDC source; one logical replication slot.
-3. **Debezium Server + NATS JetStream** — tail WAL, emit per-row events to subjects; durable streams (TELEMETRY, DEVICE_COMMANDS, ALERTS, …) with explicit-ack pull consumers.
-4. **Processing services** (Tracking, Alert, Device-Health, Subscription, Notification, Video-skeleton) — idempotent consumers, each owning a read model; tenant-aware.
-5. **BFF layer** (Admin / Customer / Mobile APIs) — OIDC/JWT + RBAC + tenant context; serve portals/mobile from read models only.
+1. **SvelteKit admin portal (`apps/admin-portal`)** — operator CRUD UI; OIDC relying party; calls admin-bff; writes via CSRF-checked form actions
+2. **SvelteKit customer portal (`apps/customer-portal`)** — tenant read UI (map/trips/alerts/health/entitlements) + alert-ack; calls customer-bff
+3. **`OIDCAuthenticator` (✎MOD `api/auth.go`)** — JWKS-verified JWT → `tenant_id`/`role`; replaces `HeaderAuthenticator` in deployed BFFs (header kept for tests/dev)
+4. **Admin write path (★NEW `manage/` pkg + `api/manage_handler.go`)** — generalizes `CreateCommand`; writes `gateway.*` reference tables in one `WithTenant` tx; mounts **only** under `RouteSetAdmin`; subscription assignment also writes an `outbox_event`
+5. **OIDC IdP (★NEW, Zitadel/Keycloak in `infrastructure/`)** — mints `tenant_id` + `role` claims; map `sub` → `gateway.users`
+6. **AI/ADAS ingestion (✎MOD gateway ingest + alert consumer)** — emit `device_ai_event` + reserved `telemetry.ai_event.created` subject; alert consumer binds it via the `alert_source='ai'` seam
+7. **Real notification Senders (✎MOD)** — LogSender → SMTP/SendGrid + Twilio behind the existing `Sender`
 
 ### Critical Pitfalls
 
-1. **Debezium replication slot fills WAL → whole Postgres dies** — the #1 way a CDC pipeline takes out production. Enable Debezium heartbeat, set `max_slot_wal_keep_size` as a hard safety net, monitor `pg_replication_slots` lag + disk free, never leave orphaned slots. (Phase: CDC.)
-2. **Non-idempotent consumers + at-least-once redelivery → duplicate alerts/SMS + corrupt aggregates** — duplicates *will* happen (slot resets re-snapshot, JetStream redelivers on `AckWait`). Dedup on stable `event_id` (or `source_table`+`source_record_id`) via `INSERT ... ON CONFLICT DO NOTHING` in the same tx as the read-model write; dedup notifications on `(alert_id, channel)`; size `AckWait` > worst-case latency. (Phase: consumers.)
-3. **Missing `tenant_id` in a query/index/consumer → cross-tenant location leak** — the worst-case commercial incident. Resolve `tenant_id` at device registration and stamp every row; make `tenant_id` the leading column of every index/PK; required-tenant repository layer; RLS backstop; ship a "two tenants, same device_id" isolation test before any consumer. (Phase: schema + every phase.)
-4. **PoC codec bugs carried forward** — escaped-checksum off-by-one (XOR read from escaped buffer) and segment reassembly (nil-deref on first fragment, false-complete on out-of-order, rune-key collision, no TTL eviction). Unescape the whole frame first; key reassembly by `(device_id,msgId,total)` with a received-index bitset + TTL. Validate against a captured *real* MC105 frame. (Phase: codec.)
-5. **High-frequency position inserts → write amplification + raw-table explosion** — partition `device_raw_message` / `device_position_event` by time in the *first* migration (retention = `DROP PARTITION`); only CDC-capture tables with real downstream consumers (every captured table doubles WAL); tune autovacuum for the hot `device_latest_state` row. (Phase: schema/DDL.)
+All four Critical pitfalls are invariant-regression / cross-tenant-leak vectors introduced by the new SSR + write surfaces. They are phase gates, not nice-to-haves. See `.planning/research/PITFALLS.md`.
 
-Additional must-handle pitfalls: GMT+8 BCD time → UTC conversion at ingest (else everything is 8h off); JT808 2013 vs 2019 header differences (BCD length + protocol-version byte); Postgres-as-queue command dispatch (use `SELECT ... FOR UPDATE SKIP LOCKED` + CDC-driven dispatch + `expires_at`); NATS stream retention sizing (Limits retention + independent durable consumers per service, not a shared work-queue).
+1. **SSR module-scoped state leaks tenant data** — a top-level `let`/store/cached client in a `*.server.ts` is one process-wide singleton shared across all concurrent requests → tenant B sees tenant A's fleet. **Avoid:** keep all request state in `event.locals` set from the validated session in `hooks.server.ts`; lint/grep for mutable top-level bindings in server files; verify with a two-tenant concurrent-request test.
+2. **SSR fetch bypasses the per-request RLS tenant binding** — SSR `load` calling the BFF with a god-mode service token (or querying Postgres directly) → either silent empty dashboards or cross-tenant HTML. **Avoid:** SSR always forwards the logged-in user's token; never query Postgres directly for tenant data; fail closed when tenant context is missing.
+3. **`tenant_id` from a forgeable value or mis-mapped claim** — surviving the v1.0 header seam into prod, or mapping a non-authoritative/non-unique IdP claim, lets a customer switch tenants. **Avoid:** derive `tenant_id` ONLY from a JWKS-verified signed claim (validate sig/iss/aud/exp first); map an authoritative org-id → internal `tenant_id` via lookup; reject unmapped claims (fail closed). The Go BFF, not the portal, is the trust boundary.
+4. **Admin write path breaks database-first / missing `WITH CHECK`** — writing read models directly (un-replayable, races CDC, vanishes on replay), or shipping write RLS policies with only `USING` (no `WITH CHECK` → cross-tenant INSERT succeeds silently). **Avoid:** write to `gateway.*` source tables, never read models; every writable tenant table gets explicit `WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid)` + narrow grants + FORCE RLS; set `tenant_id` from server context, not request body.
+
+**Moderate (phase-scoped):** OIDC token storage/CSRF/JWKS rotation; IdP realm/org modeling (single realm + Organizations, not realm-per-tenant); live-map staleness + marker churn (freshness indicator + in-place updates + WebGL); AI/ADAS attachment coupling + alarm-type mis-mapping; email/SMS secret leakage + rate caps + SPF/DKIM/DMARC deliverability.
 
 ## Implications for Roadmap
 
-Based on combined research, the suggested phase structure builds the thinnest end-to-end vertical slice first (device → DB → CDC → NATS → read model → API), then widens on the proven backbone. Phase numbering below maps to the pitfall-to-phase mapping in PITFALLS.md.
+Research converges on a **hard-dependency build order**: OIDC unblocks both portals (so it goes first); the admin write-path API must precede the admin portal UI; the two portals parallelize once auth lands; AI/ADAS and real notifications are independent parallel tracks; verification debt closes last.
 
-### Phase 0: Foundations + Tenant/Schema Model
-**Rationale:** Tenant isolation and the partitioned schema gate *everything*; retrofitting either is a rewrite (PITFALLS #3, #5; ARCHITECTURE build-order step 1–2).
-**Delivers:** Monorepo skeleton, Go service template (health/ready, env config, slog + correlation IDs, pgx), `packages/shared-events` (envelope + `schema_version`), `packages/shared-tenant`; gateway DB migrations for reference tables + all event/command tables with **time-partitioning** and **tenant-leading indexes** from the first DDL; required-tenant repository layer; RLS on read-model schemas.
-**Addresses:** Multi-tenant isolation (table stakes); subscription/reference tables exist.
-**Avoids:** Cross-tenant leak (#3), unpartitioned raw-table explosion (#5). Ship the "two tenants, same device_id" isolation test here.
+### Phase 1: OIDC / IdP wiring
+**Rationale:** OIDC blocks ALL portal work — no real session, no portal. It also fixes the highest-severity security pitfall (forgeable `tenant_id`). Must come first.
+**Delivers:** Self-hosted IdP (Zitadel rec.) in `infrastructure/`; `tenant_id`+`role` claim mappers; `sub`→`gateway.users` migration; `OIDCAuthenticator` dropped into the existing `Authenticator` interface; decommission `HeaderAuthenticator` in deployed BFFs.
+**Addresses:** Real OIDC login, role-gated UI, logout/refresh (table stakes).
+**Uses:** Zitadel, coreos/go-oidc, golang-jwt/jwt (activate already-planned deps).
+**Avoids:** Pitfall 3 (forgeable/mis-mapped claim), Pitfall 6 (token storage/JWKS rotation), Pitfall 7 (realm/org modeling).
 
-### Phase 1: Device Gateway — Codec + Ingest Write-Path
-**Rationale:** The gateway produces the data CDC needs; nothing downstream delivers value without it (ARCHITECTURE step 3). The codec is the highest-risk area because of live PoC bugs.
-**Delivers:** JT808/1078 codec built fresh (escape/checksum/version/BCD/time correct), TCP server with framing guards + `MaxFrameLen` + read deadlines, raw-then-normalized in one tx, session/online tracking, fast ACK. Drive with the PoC simulator.
-**Uses:** Go raw `net` + bufio, pgx + sqlc, `pgx COPY` for batch inserts.
-**Avoids:** Escaped-checksum + reassembly bugs (#4), version/BCD/time bugs (#9–11), TCP framing DoS (#12), in-memory-as-truth (#3). Gate: validate against a captured real MC105 frame.
+### Phase 2: Admin WRITE-path API
+**Rationale:** The single genuinely new backend surface and the largest lift; the admin portal UI has nothing to call without it. Must precede the admin portal.
+**Delivers:** `manage/` Go pkg + `api/manage_handler.go` generalizing `CreateCommand`; tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` in one `WithTenant` tx with explicit `tenant_id`; subscription assignment writes an `outbox_event`; new narrow `heitsi_app` write grants on reference tables; `WITH CHECK` policies on writable tables.
+**Addresses:** Admin tenant/device/vehicle CRUD, plan assignment, user/role management (NEW-WRITE).
+**Implements:** Architecture Pattern 2 (command-write template generalized).
+**Avoids:** Pitfall 4 (database-first break + missing `WITH CHECK`).
 
-### Phase 2: Gateway State + Sessions (online/offline)
-**Rationale:** Restart-safe, multi-replica-ready state must be designed in, not retrofitted (#3). Online/offline derivation needs a timer/sweep, not pure event consumption.
-**Delivers:** Durable device state in Postgres (`device_latest_state`), ephemeral-but-rediscoverable per-pod routing, online/offline derived from `last_seen` + heartbeat timeout sweep.
-**Avoids:** False offline alerts after restart, inability to scale gateway (#3), per-device-timer cardinality blowup (#16).
+### Phase 3: SvelteKit admin portal
+**Rationale:** Depends on Phase 1 (login) and Phase 2 (write endpoints to call).
+**Delivers:** `apps/admin-portal` SSR app over the new write endpoints; CSRF-checked form actions; operator list/search views (NEW-READ admin endpoints, operator-scoped).
+**Uses:** Svelte 5 / SvelteKit 2 / adapter-node.
+**Avoids:** Pitfall 1 (module-scoped state), Pitfall 2 (SSR token forwarding), Pitfall 4 (no direct read-model writes from the UI).
 
-### Phase 3: CDC + Broker Plumbing (Debezium Server → NATS JetStream)
-**Rationale:** Connects write side to read side; the slot/WAL safety work here is non-negotiable infrastructure (#1).
-**Delivers:** Postgres logical replication + publication + `REPLICA IDENTITY`; Debezium Server with `nats-jetstream` sink; subject routing (Outbox-SMT or topic-rewrite — **spike to decide**); NATS streams + durable consumers; heartbeat + `max_slot_wal_keep_size` + slot-lag monitoring; deliberate `snapshot.mode`; Limits-retention streams sized to consumer-downtime tolerance.
-**Uses:** Debezium Server 3.5.x, NATS 2.11.x, nats.go `jetstream` pkg.
-**Avoids:** WAL-fills-disk (#1), snapshot storms (#14), NATS retention mis-sizing → silent loss (#15).
+### Phase 4: SvelteKit customer portal
+**Rationale:** Depends on Phase 1 only — **parallelizable with Phase 3** once auth lands. Almost entirely on v1.0 reads.
+**Delivers:** `apps/customer-portal` SSR app: live map (+ the one NEW-READ `GET /vehicles/locations` batch endpoint), route replay, trip history, alert inbox + ack, device health, entitlements.
+**Uses:** MapLibre GL + svelte-maplibre-gl; MapTiler hosted tiles initially.
+**Avoids:** Pitfall 1/2 (same SSR foundation), Pitfall 8 (stale-location/marker-churn — freshness indicator + in-place updates + WebGL + 5–15s polling).
 
-### Phase 4: First Consumer End-to-End — Tracking (then widen)
-**Rationale:** Tracking is the smallest full pipeline proof (device → DB → CDC → NATS → read model → API); validate before widening (ARCHITECTURE step 5). Idempotency is proven here and reused everywhere.
-**Delivers:** Idempotent durable consumer (`processed_event` dedup), latest-location + route-history read model, trip/stop/idle + distance (debounced, GPS-jump filtered, ordered by `received_at`), `GET /vehicles/:id/location`. Then Alert service (overspeed/ignition/SOS/offline/GPS-lost/ADAS-DMS + ack/resolve) and Device-Health snapshot on the same pattern.
-**Addresses:** Live location, route/trip/distance, the alert suite, device health (table stakes).
-**Avoids:** Duplicate points/alerts from non-idempotency (#7), GMT+8/clock-ordering errors (#11). Gate: "deliver same event twice → one effect" integration test.
+### Phase 5: AI/ADAS ingestion
+**Rationale:** Independent of the portals; **parallelizable after a golden-frame spike**. Activates the dormant `alert_source` seam. Gated on settling the open AI-event-source decision (per memory).
+**Delivers:** Spike a real MC105 ADAS/DMS frame to settle source + byte layout; wire `normalize.go` to emit `device_ai_event` + `telemetry.ai_event.created`; add the alert consumer subject binding + `EvaluateAIEvent`; AI alerts surface in the existing inbox via `alert_source='ai'`. **No JT1078 attachment/media path** (nullable `media_ref` placeholder for v2.0).
+**Addresses:** AI/ADAS-DMS alarm ingestion (ALR-06 carryover).
+**Avoids:** Pitfall 9 (attachment coupling — emit alarm immediately; alarm-type code→type map unit-tested, unknowns logged not defaulted), Anti-Pattern 3 (building JT1078 to "complete" AI).
 
-### Phase 5: Command Write-Path + Subscription + Notification + BFFs
-**Rationale:** Command dispatch, entitlement gating, and human-reachable alerts complete the commercial loop; BFF contracts close the pipeline for the future portal.
-**Delivers:** Gateway dispatcher (CDC-driven on `device.command.created`, `FOR UPDATE SKIP LOCKED`, `expires_at` sweep, correlation_id), `device_command_response` storage, Video-service skeleton (writes commands only); Subscription entitlement-check API; Notification email/SMS with delivery tracking + volume limits; Admin/Customer/Mobile BFFs (read models only, OIDC/JWT + tenant context).
-**Addresses:** Remote commands, subscription gating, notifications, BFF read APIs (table stakes).
-**Avoids:** Postgres-as-queue double-dispatch (#6), command/response correlation races + perpetual-pending (#13), duplicate notifications (#7 on `(alert_id, channel)`).
+### Phase 6: Real notification providers
+**Rationale:** Independent, config-gated; **parallelizable** with the portal/AI tracks. Credentials + config + verification, not new code.
+**Delivers:** SMTP/SendGrid + Twilio behind the existing `Sender`; wire into the existing dedup/volume-limit + subscription-entitlement seams; SPF/DKIM/DMARC domain auth; per-tenant send caps; secrets in env/secret store.
+**Addresses:** Real email/SMS delivery (table stakes).
+**Avoids:** Pitfall 10 (secret leakage, no rate limiting, deliverability).
+
+### Phase 7: Verification debt
+**Rationale:** Carryover, not architectural; close last.
+**Delivers:** Phase-02 retroactive `VERIFICATION.md`; Phase-03 disk-gated live WAL cap-breach test (needs ≥8 GiB free disk).
 
 ### Phase Ordering Rationale
 
-- **Dependencies discovered:** Multi-tenant isolation + partitioned schema gate everything → Phase 0. The gateway produces all data → Phase 1 before any consumer. Trip/distance require route history require latest-location require position events → built as a chain inside Phase 4. Notifications require both Alert (source) and Subscription (entitlement) → Phase 5. Offline detection requires a sweep mechanism → designed in Phase 2.
-- **Architecture grouping:** The "thinnest end-to-end slice first" principle (steps 1→5 in ARCHITECTURE.md) means Tracking is proven end-to-end (Phase 4) before widening to Alert/Health/Notification on the same idempotent-consumer backbone.
-- **Pitfall avoidance baked into ordering:** Partitioning + tenant-leading indexes land in the *first* migration (Phase 0); codec validation against a real frame gates Phase 1; WAL/slot safety gates Phase 3; idempotency is proven in Phase 4 and reused.
+- **Hard deps:** OIDC (1) before portals (3,4) — portals need real login. Admin write-path (2) before admin portal (3) — UI needs endpoints. AI spike before wiring `normalize.go` (5).
+- **Parallelism:** (3) and (4) parallelize after (1). (5) and (6) are independent tracks parallelizable with the portal work (5 only after its spike).
+- **Pitfall grouping:** the two SSR-foundation pitfalls (1,2) are established once in the first portal phase and re-verified in the OIDC phase; the two write-path pitfalls (4,5) share Phase 2's migrations.
+- **Scope guard:** Geofences and the fleet-health dashboard are real new work and are explicitly deferred past v1.1 given the write-API backlog already loaded.
 
 ### Research Flags
 
-Phases likely needing deeper research during planning (`/gsd-plan-phase --research-phase <N>`):
-- **Phase 1 (codec):** JT808/1078 against a *real* MC105 — version negotiation (2013 vs 2019), escaping/checksum edge cases, segment reassembly. The PoC is reference-and-bug-source, not spec; needs a captured real frame.
-- **Phase 3 (CDC):** Outbox-vs-SMT subject-routing choice is a MEDIUM-confidence decision needing a short spike before committing schema; slot/heartbeat/retention sizing needs tuning against expected fleet rate.
-- **Phase 5 (auth/BFF):** OIDC/JWKS + claim-to-tenant mapping depends on the chosen IdP (Keycloak/Zitadel/Auth0); command/response correlation has real-device edge cases.
+Phases likely needing deeper research / a spike during planning:
+- **Phase 1 (OIDC):** MEDIUM-confidence claim mapping — the authoritative org→`tenant_id` mapping and Zitadel/Keycloak organization modeling need pinning against the chosen IdP version. Run `--research-phase`.
+- **Phase 5 (AI/ADAS):** the AI-event *source* is an OPEN product decision (per memory) and the active-safety byte layout is MEDIUM confidence. **Front-load a golden-frame spike** against a real MC105 ADAS/DMS frame before any wiring. Run `--research-phase`.
 
-Phases with standard patterns (can skip research-phase):
-- **Phase 0 (foundations/schema):** Well-documented Go monorepo + Postgres partitioning + RLS patterns; design is already specified in README/PROJECT.
-- **Phase 4 (idempotent consumer):** The dedup pattern is well-established and explicitly specified; the work is application logic, not novel research (trip-detection thresholds are config/tuning, not research).
+Phases with standard patterns (skip research-phase):
+- **Phase 2 (admin write-path):** the `CreateCommand` template + RLS `WITH CHECK` + outbox pattern are all established in-tree.
+- **Phase 3 / 4 (portals):** SvelteKit SSR + OIDC-cookie + BFF-fetch pattern is well-documented 2026 practice; MapLibre is stable.
+- **Phase 6 (notifications):** providers already coded behind `Sender`; credentials/config only.
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | HIGH | Core picks (Go/Chi/pgx/sqlc/goose/Postgres/NATS/Debezium Server NATS sink) verified against current official docs/releases; MEDIUM only for auth exact versions and Outbox-vs-SMT final choice. |
-| Features | MEDIUM-HIGH | Domain is mature and competitor feature sets highly convergent; HIGH for what's table stakes, MEDIUM for exact thresholds/algorithms (implementation choices, not unknowns). |
-| Architecture | HIGH | Design already specified in README/PROJECT; external research confirms patterns (database-first, CDC, idempotent consumers, CQRS) and surfaces concrete trade-offs. |
-| Pitfalls | HIGH | Protocol pitfalls verified against the working PoC (bugs are live in that code); infra pitfalls verified against Debezium/NATS docs + field reports. |
+| Stack | HIGH | Frontend + integration libs verified current (Svelte 5.55, SvelteKit 2.57, MapLibre 5.24, go-mail 0.6.2, twilio-go 1.20). Wrapper svelte-maplibre-gl is pre-1.0 (pin + imperative fallback). JT808 active-safety message IDs HIGH; byte layout MEDIUM. |
+| Features | MEDIUM-HIGH | Domain feature landscape HIGH; per-feature backend-gap mapping HIGH from v1.0 artifacts; auth/map implementation specifics MEDIUM. |
+| Architecture | HIGH | Grounded in the v1.0 codebase (`api/`, `migrations/`, `alert/`, `ingest/`, `cmd/*-bff`); seams confirmed present; write-path answer is concrete. |
+| Pitfalls | HIGH | The two hard invariants (FORCE-RLS + `WithTenant`, database-first/CDC) are settled constraints with well-documented failure modes. OIDC claim-mapping + live-map transport specifics MEDIUM (pinned per-phase). |
 
-**Overall confidence:** HIGH for the pipeline milestone.
+**Overall confidence:** HIGH
 
 ### Gaps to Address
 
-- **Subject-routing mechanism (Outbox table + Outbox Event Router SMT vs SMT topic-rewrite):** both viable; resolve with a short spike in Phase 3 before committing schema. Outbox is recommended if the rich README event envelope and exact `telemetry.position.created`-style subjects are wanted.
-- **Real MC105 frame validation:** the simulator can mask version/checksum/reassembly bugs. Capture and assert against a real device frame as a Phase 1 gate before trusting the codec.
-- **Auth/IdP specifics:** JWKS handling + `tenant_id`/role claim mapping depend on the chosen IdP; verify during the BFF/auth phase.
-- **Multi-tenancy RLS performance:** RLS-as-backstop is sound and standard but policy specifics need a focused perf-test on read models.
-- **Alert thresholds/debounce constants:** overspeed sustained-N-seconds, stop/idle hysteresis, GPS-jump outlier filtering — config, not hard-coded; tune against real telemetry, don't block on research.
+- **AI-event source (OPEN product decision, per memory):** whether AI/ADAS arrives as JT808 alarm-bit extensions on existing messages or a distinct ADAS-DMS message type. **Handle:** settle via a golden-frame spike against a real MC105 ADAS/DMS frame at the start of Phase 5, before wiring `normalize.go`. Determines the parser branch, not the architecture.
+- **Active-safety byte layout (MEDIUM):** Su (T/JSATL12) vs Yue (T/GDRTA002) vs vendor variant for the MC105 is unconfirmed. **Handle:** same Phase 5 spike; treat byte offsets as MEDIUM until a real frame is decoded.
+- **OIDC claim mapping (MEDIUM):** authoritative org→`tenant_id` mapping + Zitadel/Keycloak organization modeling. **Handle:** pin during Phase 1 planning; acceptance test rejects forged/unmapped tenant claims.
+- **Batch latest-location endpoint:** `GET /vehicles/locations` is a confirmed NEW-READ the live map depends on. **Handle:** scope it inside Phase 4; confirm whether the entitlements API already returns live usage counts or needs them added.
+- **IdP final choice (Zitadel vs Keycloak):** operational, not code-level — both are standard OIDC. **Handle:** decide in Phase 1; backend seam is unchanged either way.
 
 ## Sources
 
 ### Primary (HIGH confidence)
-- Working PoC at `/home/tonny/jt808-server-go` — direct inspection of real JT808 framing, escaping, version, BCD, segment-reassembly code (bugs 1, 2, 3, 12 are live there); `go.mod` grounds stack reference picks.
-- README.md / PROJECT.md (this repo) — authoritative gateway schema, CDC subjects, event envelope, coding rules, deferral decisions.
-- Debezium 3.5.x docs + release notes (native NATS JetStream sink, config, async/auth/header features, configurable stream name).
-- NATS docs: nats.go `jetstream` package README, JetStream model deep dive (durable consumers, explicit ack, redelivery), deduplication (`Nats-Msg-Id`); nats-server releases.
-- pgx v5 / sqlc / goose / Chi official docs and releases (current versions + compatibility).
-- AWS Prescriptive Guidance — transactional outbox / dual-write avoidance.
+- heitsi v1.0 codebase (ground truth) — `services/device-gateway/api/{auth,routes,command_handler}.go`, `alert/detector.go`, `ingest/{normalize,outbox}.go`, `migrations/00002,00004,00013`, `packages/shared-config/tenant_tx.go`, `cmd/*-bff` — seams, write template, reserved AI subject, RLS/`WithTenant`.
+- `.planning/PROJECT.md` + `.claude/CLAUDE.md` — database-first/CDC invariant, FORCE-RLS, multi-tenancy, deferrals, pluggable seams.
+- heitsi MEMORY — globally-unique serial → tenant resolution; AI-event source open decision.
+- Svelte 5 / SvelteKit releases, MapLibre GL / svelte-maplibre-gl, Zitadel vs Keycloak comparisons, go-mail / twilio-go releases, PostgreSQL RLS (`USING` vs `WITH CHECK`, FORCE RLS), SvelteKit state-management docs (module-state SSR leak).
 
 ### Secondary (MEDIUM confidence)
-- Debezium→NATS JetStream walkthroughs (Notch, dev.to/bobur) — topology, `{prefix}.{schema}.{table}` subject limitation, replication-slot mechanics.
-- Debezium WAL/slot field reports (Medium, Streamkap, DBAGlobe) — slot-fills-disk failure mode + heartbeat/`max_slot_wal_keep_size` fixes.
-- NATS redelivery / exactly-once-minus-bloat field reports (Synadia, Medium).
-- Fleet telematics + AI-dashcam feature surveys (Geotab, Samsara, Motive, Tramigo, AddSecure, Fleetx) — convergent table-stakes + ADAS/DMS feature sets.
-- Alert-lifecycle norms (SIGNL4, OpsRamp, AlertOps) — ack/suppress/resolve patterns (adjacent IT-alerting, transfers directly).
-- Go logging (slog converged default) and JWT/OIDC library landscape (golang-jwt v5 vs jwx).
+- SvelteKit + Keycloak/OIDC server-side session walkthroughs (phasetwo.io, authjs.dev, tushar10sh/sveltekit-oidc).
+- Fleet-telematics portal feature norms (Samsara, Motive, Geotab, Wialon, Fleetio); multi-tenant RBAC patterns (WorkOS, EnterpriseReady).
+- Keycloak/Zitadel Organizations multi-tenancy; MapLibre/Leaflet large-dataset perf; SendGrid SPF/DKIM/DMARC + API rate-limiting best practices.
 
-### Tertiary (LOW confidence)
-- Exact alert thresholds/debounce algorithms — inferred implementation choices; validate against real telemetry during Phase 4.
+### Tertiary (LOW confidence — needs validation)
+- JT808 active-safety byte layout (0x64 ADAS / 0x65 DSM, 0x9208/0x1210-12/0x9212 attachment flow) via `yezhihao/jt808-server` (Su/Yue profiles), flespi, CSDN docking notes — reference-only; **validate against a real MC105 frame** in the Phase 5 spike.
 
 ---
-*Research completed: 2026-06-20*
+*Research completed: 2026-06-23*
 *Ready for roadmap: yes*
