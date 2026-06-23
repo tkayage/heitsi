@@ -64,6 +64,11 @@ func buildAuthenticator(ctx context.Context, cfg Config, pool *pgxpool.Pool, log
 		verifier := provider.Verifier(&oidc.Config{ClientID: cfg.OIDCAudience})
 		return api.NewOIDCAuthenticator(verifier, pool, log)
 	default: // "header" — tests/dev only (T-00-09 dev seam)
+		// Loud startup WARN (WR-06): the HeaderAuthenticator trusts ANY X-Tenant-ID /
+		// X-Role header — a tenant-spoofable, UNAUTHENTICATED seam. The same binary
+		// ships to prod, so a deploy that forgets AUTH_MODE=oidc must be screamingly
+		// visible in the logs rather than silently serving spoofable auth.
+		log.Warn("AUTH_MODE is not 'oidc' — running with the UNAUTHENTICATED header seam; DO NOT use in production", "auth_mode", cfg.AuthMode)
 		return api.HeaderAuthenticator{}
 	}
 }
