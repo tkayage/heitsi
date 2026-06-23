@@ -6,7 +6,7 @@ current_phase: 06
 current_phase_name: OIDC / IdP Auth
 status: verifying
 stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-06-23T21:14:13.593Z"
+last_updated: "2026-06-23T21:14:24.917Z"
 last_activity: 2026-06-23
 last_activity_desc: Phase 06 execution started
 progress:
@@ -88,6 +88,7 @@ Recent decisions affecting current work:
 - [Phase ?]: 06-02: OIDC_AUDIENCE = Zitadel app/project client id; verifier built with ClientID set so aud is enforced (SkipClientIDCheck never set). Plan 03 sets OIDC_AUDIENCE to match.
 - [Phase ?]: 06-02: mapRole precedence operator > tenant-admin > viewer; Zitadel admin/owner fold to tenant-admin; no match returns empty so RequireRole denies.
 - [Phase ?]: 06-02: migration 00020 grants heitsi_app SELECT on idp_org_map + SELECT/INSERT/UPDATE on gateway.users; the BFF pool (heitsi_app) needs these or the authenticator 403s every valid token.
+- [Phase ?]: Pinned Zitadel IdP image v4.15.3 (T-06-SC gate approved); A1/A2/A3 token spike deferred to pre-deploy verification
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -124,7 +125,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-23T21:14:13.588Z
+Last session: 2026-06-23T21:14:24.913Z
 Stopped at: Completed 06-02-PLAN.md
 Resume file: None
 
