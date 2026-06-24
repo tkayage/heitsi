@@ -1,0 +1,60 @@
+/* App-level resets that sit OUTSIDE the .hs design-system scope.
+ *
+ * hifi-styles.css scopes everything under .hs and themes via [data-theme]. The shell
+ * (.hs.app) is `height:100%`, so the document root must establish a full-viewport box for it
+ * to fill — the prototype's index.html did this with `html, body { height:100% }`. We replicate
+ * exactly that here (the only global, non-.hs rule the app needs). */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+#__next,
+body > div {
+  min-height: 100%;
+}
+
+/* Loading-segment helpers (skeleton rows + spinner) built on the prototype's hs-spin keyframe.
+ * Kept here rather than in hifi-styles.css so the design system stays verbatim. */
+.hs .hs-spin {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-2);
+  border-top-color: var(--accent);
+  animation: hs-spin 0.7s linear infinite;
+}
+
+.hs .skel {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-3) 0%,
+    var(--surface-2) 50%,
+    var(--surface-3) 100%
+  );
+  background-size: 200% 100%;
+  animation: hs-skel 1.2s ease-in-out infinite;
+}
+
+@keyframes hs-skel {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Motion accessibility: disable shimmer/spin transforms for reduced-motion users
+ * (Interaction & State Contract). */
+@media (prefers-reduced-motion: reduce) {
+  .hs .hs-spin,
+  .hs .skel {
+    animation: none;
+  }
+}
