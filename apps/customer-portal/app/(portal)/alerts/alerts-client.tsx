@@ -167,9 +167,9 @@ function AlertsScreen({ initial }: { initial: Alert[] }) {
               : x,
           ),
         );
-        toast.push({ message: "Alert acknowledged", variant: "ok" });
+        toast.toast("Alert acknowledged", { variant: "ok" });
       } else {
-        toast.push({ message: res.error, variant: "crit" });
+        toast.toast(res.error, { variant: "crit" });
       }
     })();
   };
@@ -188,9 +188,9 @@ function AlertsScreen({ initial }: { initial: Alert[] }) {
               : x,
           ),
         );
-        toast.push({ message: "All alerts acknowledged", variant: "ok" });
+        toast.toast("All alerts acknowledged", { variant: "ok" });
       } else {
-        toast.push({ message: res.error, variant: "crit" });
+        toast.toast(res.error, { variant: "crit" });
       }
     });
   };
