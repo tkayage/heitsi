@@ -31,21 +31,30 @@ declare module "next-auth" {
   }
 }
 
-// Fail fast at module load if the issuer is unset, rather than letting an
-// `undefined/.well-known/...` fetch URL masquerade as a routine refresh failure
-// (CR-01). A missing OIDC_ISSUER is a deployment misconfiguration, not a
-// runtime token-revocation, and must surface loudly here.
+// A missing OIDC_ISSUER is a deployment misconfiguration, not a runtime
+// token-revocation, and must surface loudly (CR-01) — but LAZILY, at request
+// time, not at module load. Throwing at import breaks `next build` page-data
+// collection (the build environment has no IdP env), so resolve the issuer on
+// first use instead: `requireIssuer()` throws a RefreshConfigError if unset,
+// which the jwt callback logs. `ISSUER` may be undefined at build time; the
+// generic OIDC provider only discovers on a real request.
 const ISSUER = process.env.OIDC_ISSUER;
-if (!ISSUER) {
-  throw new Error(
-    "OIDC_ISSUER is not set — the admin portal cannot discover the token endpoint. Set OIDC_ISSUER to the Zitadel issuer URL.",
-  );
-}
 
-/** Marker thrown by refreshAccessToken so the jwt callback can distinguish a
- * genuine config/transport failure from routine refresh-token revocation. Both
- * still surface re-auth, but config failures are logged so they are observable. */
+/** Marker thrown when OIDC discovery cannot proceed (unset issuer, proxy 5xx,
+ * non-JSON body) so the jwt callback can distinguish a genuine config/transport
+ * failure from routine refresh-token revocation. Both still surface re-auth, but
+ * config failures are logged so they are observable. */
 class RefreshConfigError extends Error {}
+
+/** Resolve the issuer at runtime, failing loudly if it is unset (CR-01). */
+function requireIssuer(): string {
+  if (!ISSUER) {
+    throw new RefreshConfigError(
+      "OIDC_ISSUER is not set — the admin portal cannot discover the token endpoint. Set OIDC_ISSUER to the Zitadel issuer URL.",
+    );
+  }
+  return ISSUER;
+}
 
 /**
  * Refresh the Zitadel access token using the stored refresh_token (Pitfall 5).
@@ -69,7 +78,7 @@ async function refreshAccessToken(refreshToken: string): Promise<{
   let tokenEndpoint: string;
   try {
     const discoveryRes = await fetch(
-      `${ISSUER}/.well-known/openid-configuration`,
+      `${requireIssuer()}/.well-known/openid-configuration`,
       { cache: "no-store" },
     );
     if (!discoveryRes.ok) {
