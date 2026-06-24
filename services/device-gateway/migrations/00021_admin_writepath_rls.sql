@@ -49,7 +49,7 @@ ALTER TABLE gateway.devices   ADD COLUMN status text NOT NULL DEFAULT 'active';
 -- read_model.tenant_subscription (00016); CDC propagates source → read model via the
 -- outbox. tenant-leading PK (TEN-02); one assignment per (tenant, plan).
 CREATE TABLE gateway.tenant_subscription (
-    tenant_id   uuid        NOT NULL,
+    tenant_id   uuid        NOT NULL REFERENCES gateway.tenants(id), -- CR-01: FK matches sibling tables; an unknown tenant → 23503/400
     id          uuid        NOT NULL,                             -- UUIDv7 minted in Go
     plan_code   text        NOT NULL,                             -- references subscription_plan.code (no cross-schema FK)
     status      text        NOT NULL DEFAULT 'active',            -- active|suspended|cancelled

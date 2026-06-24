@@ -94,4 +94,24 @@ func TestAdminSubscriptionOutbox(t *testing.T) {
 	require.NoError(t, adminPool.QueryRow(ctx,
 		"SELECT count(*) FROM gateway.outbox_event WHERE tenant_id=$1 AND subject='telemetry.subscription.assigned'", tA).Scan(&outboxCount))
 	require.Equal(t, 1, outboxCount, "a telemetry.subscription.assigned outbox row was emitted in the same tx as the source write")
+
+	// --- CR-01: an operator assignment to an UNKNOWN (unseeded) tenant is rejected by
+	// the gateway.tenant_subscription → gateway.tenants FK (23503 → 400), NOT silently
+	// persisted as an orphan subscription. This exercises the handler's documented
+	// "unknown target tenant → FK violation → 400" contract that the missing FK broke. ---
+	unknown := uuid.Must(uuid.NewV7())
+	res = doAdmin(t, router, http.MethodPost, tA, "operator", "/admin/subscriptions",
+		`{"target_tenant_id":"`+unknown.String()+`","plan_code":"pro"}`)
+	require.Equal(t, http.StatusBadRequest, res.code, "assigning to a non-existent tenant must be rejected (FK violation → 400), not 200")
+
+	// No source row and no outbox row may exist for the phantom tenant — the failed
+	// assign tx rolled back atomically (source write + outbox emit are one tx).
+	var orphanOutbox int
+	require.NoError(t, adminPool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.outbox_event WHERE tenant_id=$1 AND subject='telemetry.subscription.assigned'", unknown).Scan(&orphanOutbox))
+	require.Equal(t, 0, orphanOutbox, "no outbox row may be emitted for an unknown-tenant assignment")
+	var orphanSrc int
+	require.NoError(t, adminPool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.tenant_subscription WHERE tenant_id=$1", unknown).Scan(&orphanSrc))
+	require.Equal(t, 0, orphanSrc, "no source subscription row may be persisted for an unknown tenant")
 }
