@@ -23,6 +23,7 @@ import {
   ToastProvider,
   useToast,
   type Column,
+  SearchInput,
 } from "@heitsi/ui";
 import { createFleet, updateFleet, type ActionResult } from "@/lib/actions/fleets";
 
@@ -95,9 +96,7 @@ function FleetsScreen({ initialFleets }: { initialFleets: Fleet[] }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, position: "relative" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <input
-          className="search"
-          type="search"
+        <SearchInput
           placeholder="Filter fleets…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

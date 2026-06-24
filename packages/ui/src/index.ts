@@ -12,6 +12,9 @@ export type { BtnProps, BtnVariant, BtnSize } from "./Btn";
 export { Ico } from "./Ico";
 export type { IcoProps, IcoName } from "./Ico";
 
+export { SearchInput } from "./SearchInput";
+export type { SearchInputProps } from "./SearchInput";
+
 export { Badge, Dot } from "./Badge";
 export type { BadgeProps, BadgeVariant, DotProps, DotVariant } from "./Badge";
 

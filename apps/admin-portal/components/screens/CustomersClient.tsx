@@ -20,6 +20,7 @@ import {
   ToastProvider,
   useToast,
   type Column,
+  SearchInput,
 } from "@heitsi/ui";
 import {
   createCustomer,
@@ -119,9 +120,7 @@ function CustomersScreen({ initialCustomers }: { initialCustomers: Customer[] })
     <div style={{ display: "flex", flexDirection: "column", gap: 16, position: "relative" }}>
       {/* Toolbar: filter + primary CTA */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <input
-          className="search"
-          type="search"
+        <SearchInput
           placeholder="Filter customers…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

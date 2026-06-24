@@ -20,6 +20,7 @@ import {
   ToastProvider,
   useToast,
   type Column,
+  SearchInput,
 } from "@heitsi/ui";
 import {
   registerDevice,
@@ -147,9 +148,7 @@ function DevicesScreen({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, position: "relative" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <input
-          className="search"
-          type="search"
+        <SearchInput
           placeholder="Filter by serial…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -327,7 +326,7 @@ function DevicesScreen({
               />
             </div>
             {selected.status === "active" ? (
-              <div style={{ marginTop: 16, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+              <div style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 16 }}>
                 <Btn
                   variant="danger"
                   disabled={pending}

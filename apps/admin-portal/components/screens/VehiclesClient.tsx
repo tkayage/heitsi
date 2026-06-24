@@ -28,6 +28,7 @@ import {
   ToastProvider,
   useToast,
   type Column,
+  SearchInput,
 } from "@heitsi/ui";
 import { createVehicle, updateVehicle, type ActionResult } from "@/lib/actions/vehicles";
 
@@ -110,9 +111,7 @@ function VehiclesScreen({ initialVehicles }: { initialVehicles: Vehicle[] }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, position: "relative" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <input
-          className="search"
-          type="search"
+        <SearchInput
           placeholder="Filter vehicles…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
