@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	sharedconfig "github.com/heitsi/heitsi/packages/shared-config"
 	"github.com/heitsi/heitsi/services/device-gateway/db/sqlc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -141,8 +142,18 @@ func (a *OIDCAuthenticator) lookupTenant(ctx context.Context, idpOrgID string) (
 // email remains a later refinement. Errors are escalated (not swallowed silently)
 // with a non-secret correlation hint — a truncated SHA-256 of the sub, never the
 // sub or token itself (V8 / IN-02) — so the failure mode is diagnosable in prod.
-// Runs on the gateway schema (no RLS, D-09) via sqlc.New(a.pool) with no per-tenant
-// tx wrapper, on the detached/bounded context the caller supplies (WR-05).
+//
+// The upsert runs INSIDE sharedconfig.WithTenant(tenantID): Phase 7 (migration
+// 00021) enables FORCE ROW LEVEL SECURITY with a WITH CHECK policy on
+// gateway.users, so the INSERT/UPDATE only lands when app.tenant_id matches the
+// row's tenant_id. tenantID is already resolved from gateway.idp_org_map (the
+// audited tenant-resolution INPUT lookup, which stays unwrapped) before this call,
+// so passing it to WithTenant sets app.tenant_id transaction-locally and the
+// WITH CHECK admits the JIT row (RESEARCH Pitfall 1 / A1 — the prerequisite that
+// makes gateway.users RLS safe without breaking Phase-6 OIDC login). A WithTenant
+// error (begin/set_config/commit) folds into the same best-effort Warn-and-continue
+// branch as an upsert error. Runs on the detached/bounded context the caller
+// supplies (WR-05).
 func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenantID uuid.UUID, role string) {
 	if sub == "" || role == "" || a.pool == nil {
 		// No usable identity/role to persist (or no pool configured) — the request
@@ -154,14 +165,16 @@ func (a *OIDCAuthenticator) jitProvision(ctx context.Context, sub string, tenant
 		a.logf().Error("jit provision: uuid mint failed", "err_class", "uuid")
 		return
 	}
-	if err := sqlc.New(a.pool).UpsertUserBySub(ctx, sqlc.UpsertUserBySubParams{
-		ID:       pgtype.UUID{Bytes: id, Valid: true},
-		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
-		// Synthetic, sub-unique fallback that cannot collide with a real claim email
-		// on UNIQUE (tenant_id, email) (WR-02). Claim-sourced email is a later refinement.
-		Email:  sub + "@idp.local",
-		Role:   role,
-		IdpSub: &sub,
+	if err := sharedconfig.WithTenant(ctx, a.pool, tenantID, func(tx pgx.Tx) error {
+		return sqlc.New(tx).UpsertUserBySub(ctx, sqlc.UpsertUserBySubParams{
+			ID:       pgtype.UUID{Bytes: id, Valid: true},
+			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+			// Synthetic, sub-unique fallback that cannot collide with a real claim email
+			// on UNIQUE (tenant_id, email) (WR-02). Claim-sourced email is a later refinement.
+			Email:  sub + "@idp.local",
+			Role:   role,
+			IdpSub: &sub,
+		})
 	}); err != nil {
 		// Escalate to Warn (was a silently-swallowed Error) with a non-secret
 		// correlation hint so a persistently-failing JIT path is visible in prod
