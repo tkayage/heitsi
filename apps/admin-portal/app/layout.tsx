@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import "../styles/globals.css";
 import "../styles/hifi-styles.css";
 
 export const metadata: Metadata = {
@@ -21,10 +22,13 @@ export default async function RootLayout({
   const stored = cookieStore.get(THEME_COOKIE)?.value;
   const theme = stored === "dark" ? "dark" : "light";
 
+  // Root `.hs` carries the theme (so every page — login, errors — is themed and renders the
+  // correct [data-theme] on first paint, no flash). The authenticated (admin) layout renders
+  // the `.hs.app` shell frame inside this wrapper via the shared AdminShell.
   return (
     <html lang="en">
       <body>
-        <div className="hs app" data-theme={theme}>
+        <div className="hs" data-theme={theme} style={{ height: "100%" }}>
           {children}
         </div>
       </body>
