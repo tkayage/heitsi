@@ -11,28 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteFleet = `-- name: DeleteFleet :execrows
-DELETE FROM gateway.fleets
-WHERE tenant_id = $1 AND id = $2
-`
-
-type DeleteFleetParams struct {
-	TenantID pgtype.UUID `json:"tenant_id"`
-	ID       pgtype.UUID `json:"id"`
-}
-
-// Hard delete a fleet (fleets have no soft-deactivate status column; CONTEXT scopes
-// soft-deactivate to customers + devices only). tenant_id + id scope the row; RLS
-// USING further restricts visibility to the caller's tenant. Returns the affected
-// row count so the handler can map 0 → 404.
-func (q *Queries) DeleteFleet(ctx context.Context, arg DeleteFleetParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteFleet, arg.TenantID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const insertFleet = `-- name: InsertFleet :one
 
 INSERT INTO gateway.fleets (id, tenant_id, customer_id, name)

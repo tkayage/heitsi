@@ -24,11 +24,3 @@ UPDATE gateway.fleets
 SET name = COALESCE(sqlc.narg('name')::text, name)
 WHERE tenant_id = @tenant_id AND id = @id
 RETURNING id, tenant_id, customer_id, name, created_at;
-
--- name: DeleteFleet :execrows
--- Hard delete a fleet (fleets have no soft-deactivate status column; CONTEXT scopes
--- soft-deactivate to customers + devices only). tenant_id + id scope the row; RLS
--- USING further restricts visibility to the caller's tenant. Returns the affected
--- row count so the handler can map 0 → 404.
-DELETE FROM gateway.fleets
-WHERE tenant_id = $1 AND id = $2;

@@ -11,27 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteUser = `-- name: DeleteUser :execrows
-DELETE FROM gateway.users
-WHERE tenant_id = $1 AND id = $2
-`
-
-type DeleteUserParams struct {
-	TenantID pgtype.UUID `json:"tenant_id"`
-	ID       pgtype.UUID `json:"id"`
-}
-
-// Hard delete a user (users have no soft-deactivate column; CONTEXT scopes
-// soft-deactivate to customers + devices). tenant_id + id scope the row. Returns the
-// affected count so the handler can map 0 → 404.
-func (q *Queries) DeleteUser(ctx context.Context, arg DeleteUserParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUser, arg.TenantID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const insertUser = `-- name: InsertUser :one
 
 INSERT INTO gateway.users (id, tenant_id, email, role)

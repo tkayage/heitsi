@@ -30,10 +30,3 @@ UPDATE gateway.users
 SET role = $3
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, email, role, created_at;
-
--- name: DeleteUser :execrows
--- Hard delete a user (users have no soft-deactivate column; CONTEXT scopes
--- soft-deactivate to customers + devices). tenant_id + id scope the row. Returns the
--- affected count so the handler can map 0 → 404.
-DELETE FROM gateway.users
-WHERE tenant_id = $1 AND id = $2;

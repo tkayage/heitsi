@@ -26,10 +26,3 @@ SET plate    = COALESCE(sqlc.narg('plate')::text, plate),
     fleet_id = COALESCE(sqlc.narg('fleet_id')::uuid, fleet_id)
 WHERE tenant_id = @tenant_id AND id = @id
 RETURNING id, tenant_id, fleet_id, plate, created_at;
-
--- name: DeleteVehicle :execrows
--- Hard delete a vehicle (no soft-deactivate column; CONTEXT scopes soft-deactivate
--- to customers + devices). tenant_id + id scope the row. Returns the affected count
--- so the handler can map 0 → 404.
-DELETE FROM gateway.vehicles
-WHERE tenant_id = $1 AND id = $2;

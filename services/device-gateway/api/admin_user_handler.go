@@ -112,37 +112,3 @@ func (h *HandlerConfig) UpdateUserRole(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"id": id.String(), "role": req.Role})
 }
-
-// DeleteUser serves DELETE /admin/users/{id} (MGMT-06). Hard-delete (:execrows → 0
-// rows = 404). Reserved for the admin portal; not mounted in Plan 03's route set
-// (kept for handler-surface completeness + a caller for the DeleteUser sqlc func).
-func (h *HandlerConfig) DeleteUser(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
-		return
-	}
-	tenantID, ok := resolveTargetTenant(r, uuid.Nil)
-	if !ok {
-		forbidden(w)
-		return
-	}
-	var rows int64
-	werr := sharedconfig.WithTenant(r.Context(), h.Pool, tenantID, func(tx pgx.Tx) error {
-		n, e := sqlc.New(tx).DeleteUser(r.Context(), sqlc.DeleteUserParams{
-			TenantID: pgUUID(tenantID),
-			ID:       pgUUID(id),
-		})
-		rows = n
-		return e
-	})
-	if status := mapWriteError(werr); status != 0 {
-		writeJSON(w, status, map[string]string{"error": writeErrorMessage(status)})
-		return
-	}
-	if rows == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": id.String()})
-}
