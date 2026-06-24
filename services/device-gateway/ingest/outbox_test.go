@@ -116,6 +116,73 @@ func TestOutboxEnvelopeRoundTrip(t *testing.T) {
 	require.JSONEq(t, string(body), string(env.Payload))
 }
 
+// Test 4: subjectSubscriptionAssigned is in the allow-list and is a legal NATS
+// subject (extends the regex-guard coverage to the net-new subscription subject).
+func TestSubscriptionSubjectAllowListed(t *testing.T) {
+	// It must be present in allLockedSubjects() (so the regex guard already covers
+	// it via TestOutboxSubjectRegexGuard) and equal to the exact locked value.
+	found := false
+	for _, s := range allLockedSubjects() {
+		if s == "telemetry.subscription.assigned" {
+			found = true
+			break
+		}
+	}
+	require.True(t, found,
+		"telemetry.subscription.assigned must be in the server-side allow-list")
+	require.Regexp(t, subjectRegex, "telemetry.subscription.assigned",
+		"subscription subject must be a legal NATS subject")
+}
+
+// Test 5: BuildSubscriptionOutboxParams builds well-formed InsertOutboxEventParams
+// whose subject is the server-side const (NEVER request-derived, threat T-07-06),
+// carrying a complete marshaled 11-field envelope with the plan_code + status body.
+func TestBuildSubscriptionOutboxParams(t *testing.T) {
+	tenantID := uuid.New()
+	subscriptionID := uuid.New()
+	occurredAt := time.Date(2026, 6, 24, 9, 0, 0, 0, time.UTC)
+	const planCode = "pro"
+	const status = "active"
+
+	params, err := BuildSubscriptionOutboxParams(tenantID, subscriptionID, planCode, status, occurredAt)
+	require.NoError(t, err)
+
+	// Subject + event_type are the allow-listed const, NOT any argument.
+	require.Equal(t, "telemetry.subscription.assigned", params.Subject)
+	require.Equal(t, "telemetry.subscription.assigned", params.EventType)
+	// aggregate identifies the subscription source row.
+	require.Equal(t, "tenant_subscription", params.AggregateType)
+	require.Equal(t, subscriptionID.String(), params.AggregateID)
+	// tenant_id is the bound param.
+	require.True(t, params.TenantID.Valid)
+	require.Equal(t, tenantID, uuid.UUID(params.TenantID.Bytes))
+	// The outbox row id is a fresh UUIDv7 (distinct from the subscription id).
+	require.True(t, params.ID.Valid)
+	require.NotEqual(t, subscriptionID, uuid.UUID(params.ID.Bytes))
+
+	// The payload unmarshals into a complete 11-field envelope.
+	var env events.Envelope
+	require.NoError(t, json.Unmarshal(params.Payload, &env))
+	require.Equal(t, uuid.Version(7), env.EventID.Version(), "EventID must be UUIDv7")
+	require.Equal(t, env.EventID, uuid.UUID(params.ID.Bytes),
+		"outbox row id must equal the envelope EventID")
+	require.Equal(t, "telemetry.subscription.assigned", env.EventType)
+	require.Equal(t, tenantID, env.TenantID)
+	require.Equal(t, "tenant_subscription", env.SourceTable)
+	require.Equal(t, subscriptionID.String(), env.SourceRecordID)
+	require.True(t, env.OccurredAt.Equal(occurredAt))
+	require.False(t, env.PublishedAt.IsZero())
+	require.Equal(t, 1, env.SchemaVersion)
+	require.NotEmpty(t, env.Payload, "envelope payload body must be non-empty")
+
+	// The payload body carries plan_code + status so a consumer can branch without
+	// re-reading the source row.
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(env.Payload, &body))
+	require.Equal(t, planCode, body["plan_code"])
+	require.Equal(t, status, body["status"])
+}
+
 // A device with no assigned vehicle produces an envelope with VehicleID omitted.
 func TestOutboxEnvelopeNoVehicle(t *testing.T) {
 	rd := ResolvedDevice{DeviceID: uuid.New(), TenantID: uuid.New()}

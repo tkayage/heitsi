@@ -34,6 +34,13 @@ const (
 	subjectVideo           = "telemetry.video.created"
 	subjectCommand         = "device.command.created"
 	subjectCommandResponse = "device.command.response.created"
+	// subjectSubscriptionAssigned is the Phase-7 admin write-path subject for a
+	// subscription-plan assignment (MGMT-05). Like every other value in this block it
+	// is a SERVER-SIDE const on the allow-list — BuildSubscriptionOutboxParams takes no
+	// subject argument, so request/admin data can never inject or alter the NATS subject
+	// (threat T-07-06). It falls under broker/provision.go's "telemetry.>" stream
+	// subject, so no EnsureStream change is needed (RESEARCH A2).
+	subjectSubscriptionAssigned = "telemetry.subscription.assigned"
 )
 
 // sourceTableSubjects maps each gateway event table the outbox emits from to its
@@ -77,6 +84,7 @@ func allLockedSubjects() []string {
 	return []string{
 		subjectPosition, subjectAlarm, subjectStatus,
 		subjectAIEvent, subjectVideo, subjectCommand, subjectCommandResponse,
+		subjectSubscriptionAssigned,
 	}
 }
 
@@ -301,6 +309,62 @@ func BuildCommandOutboxParams(
 		AggregateID:   recordID,
 		EventType:     subjectCommand,
 		Subject:       subjectCommand,
+		TenantID:      toPgUUID(tenantID),
+		Payload:       envBytes,
+	}, nil
+}
+
+// BuildSubscriptionOutboxParams assembles the InsertOutboxEventParams for a
+// subscription-plan assignment (MGMT-05). It is the Phase-7 analogue of
+// BuildCommandOutboxParams: it mirrors buildOutboxParams' envelope construction but
+// uses the server-side allow-list subjectSubscriptionAssigned and the subscription id
+// as BOTH the outbox aggregate_id and the envelope SourceRecordID. The subject is
+// ALWAYS the allow-list const — this builder deliberately takes NO subject argument,
+// so admin/request data can never inject an arbitrary or wildcard NATS subject
+// (threat T-07-06 outbox injection).
+//
+// This row is inserted in the SAME WithTenant tx as the gateway.tenant_subscription
+// source write (the handler plan), so the source-of-truth write and its CDC emit
+// commit atomically; Debezium captures the outbox INSERT and publishes to NATS (the
+// gateway never publishes directly). The eventID (== the outbox row id) is minted
+// fresh so the bus event and its outbox row share identity, distinct from the
+// subscription id (the aggregate). A subscription event is not vehicle- or
+// device-scoped, so DeviceID is uuid.Nil and VehicleID is omitted. The payload carries
+// plan_code + status so a consumer can branch without re-reading the source row.
+func BuildSubscriptionOutboxParams(
+	tenantID, subscriptionID uuid.UUID,
+	planCode, status string,
+	occurredAt time.Time,
+) (sqlc.InsertOutboxEventParams, error) {
+	eventID, err := uuid.NewV7()
+	if err != nil {
+		return sqlc.InsertOutboxEventParams{}, fmt.Errorf("ingest: mint subscription outbox event id: %w", err)
+	}
+	recordID := subscriptionID.String()
+	payload := outboxBody(map[string]string{"plan_code": planCode, "status": status})
+	env := events.Envelope{
+		EventID:        eventID,
+		EventType:      subjectSubscriptionAssigned,
+		TenantID:       tenantID,
+		DeviceID:       uuid.Nil, // subscription events are tenant-scoped, not device-scoped
+		VehicleID:      nil,      // omitempty
+		SourceTable:    "tenant_subscription",
+		SourceRecordID: recordID,
+		OccurredAt:     occurredAt,
+		PublishedAt:    time.Now().UTC(),
+		SchemaVersion:  outboxSchemaVersion,
+		Payload:        payload,
+	}
+	envBytes, err := json.Marshal(env)
+	if err != nil {
+		return sqlc.InsertOutboxEventParams{}, fmt.Errorf("ingest: marshal subscription envelope: %w", err)
+	}
+	return sqlc.InsertOutboxEventParams{
+		ID:            toPgUUID(eventID),
+		AggregateType: "tenant_subscription",
+		AggregateID:   recordID,
+		EventType:     subjectSubscriptionAssigned,
+		Subject:       subjectSubscriptionAssigned,
 		TenantID:      toPgUUID(tenantID),
 		Payload:       envBytes,
 	}, nil
