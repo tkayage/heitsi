@@ -50,7 +50,8 @@ Covers PORTAL-01..07 + SSE-01.
 ## Existing Code Insights
 
 ### Reusable Assets
-- `packages/ui` (`@heitsi/ui`) — shared kit from Phase 8: Btn, Ico, Badge, Table, Drawer, Modal, Stat, Toast, AdminShell, HeitsiMark, ThemeToggle, SearchInput. `AdminShell` is already prop-driven/route-agnostic (takes nav + brand + renderNavLink), so a `CustomerShell` follows the same pattern. `design/heitsi-hifi/hifi-styles.css` is the design-token stylesheet; the prototype `index.html` includes a customer/map view.
+- `packages/ui` (`@heitsi/ui`) — shared kit from Phase 8: Btn, Ico, Badge, Table, Drawer, Modal, Stat, Toast, AdminShell, HeitsiMark, ThemeToggle, SearchInput. `AdminShell` is already prop-driven/route-agnostic (takes nav + brand + renderNavLink), so a `CustomerShell` follows the same pattern. `design/heitsi-hifi/hifi-styles.css` is the design-token stylesheet.
+- **CANONICAL CUSTOMER UI SOURCE (MCP):** the real customer-portal screens live in the Claude Design project `82c7646b-3922-4683-9819-f9913a8f1596` ("Heitsi - Hi-Fi Prototype"). Pull exact JSX on demand via the DesignSync MCP (`get_file`): `hifi-kit.jsx` (defines `CustomerShell` — a TOP-NAV `.cnav` shell with `CUST_NAV`, plus `MapCanvas`, `Marker`, `Card`, `Stat`, charts), `hifi-customer.jsx` (`CustMap` — vehicle rail + map markers + selected-vehicle floating card + the "Live · updated 4s ago" staleness pill with a pulsing dot), `hifi-customer2.jsx` (`CustDashboard`, `CustVehicles`), `hifi-customer3.jsx` (`CustPlayback`, `CustAlerts` — alert feed with per-row Acknowledge + "Acknowledge all"). Port these 1:1 against `hifi-styles.css`, the same way Phase 8 ported the admin screens.
 - Phase-8 `apps/admin-portal/lib/{auth.ts,bff.ts,auth-session.ts,actions/_shared.ts}` — copy the token-forwarding + per-request-session pattern (the security spine) into the customer portal.
 - `apps/admin-portal/lib/bff.concurrency.test.ts` — the two-tenant concurrent no-leak test shape to replicate.
 
@@ -78,6 +79,7 @@ Covers PORTAL-01..07 + SSE-01.
 <deferred>
 ## Deferred Ideas
 
+- **Prototype "Live Video" + camera "Playback" screens (`CustLiveVideo`, video `CustPlayback`)** — these are the JT/T 1078 video milestone, NOT Phase 9. The customer nav drops "Live Video" for v1.1, and Phase-9 "trip replay" means **GPS ROUTE replay on the map** (the `CustMap` route trail), not camera playback. Prototype "Drivers"/"Reports" screens are also out of Phase-9 scope (no PORTAL requirement) — defer unless trivially derivable from existing reads.
 - Keyed map-tile provider (MapTiler/Mapbox) — deferred; free tiles for v1.1, swap via env later.
 - Mobile-BFF SSE / Flutter live updates — out of scope (mobile app is a separate track).
 - The live Zitadel customer-portal client registration + token-audience check — implementation lands here but the live verification is a deferred human-validation item (mirrors Phase 8).
