@@ -137,8 +137,25 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. The map receives live position/alert updates via Server-Sent Events and falls back gracefully to polling when SSE is unavailable
   5. The same SSR foundation holds: no module-scoped/global request state on the server, the user's token is forwarded, and a concurrent two-tenant test proves no leak
 
-**Plans**: TBD
+**Plans**: 5 plans
 **UI hint**: yes
+
+**Wave 1**
+
+- [ ] 09-01-PLAN.md — Batch `GET /vehicles/locations` (sqlc :many over read_model.vehicle_latest_location + handler + chi route ordering + two-tenant RLS isolation test)
+- [ ] 09-03-PLAN.md — `apps/customer-portal` scaffold + Phase-8 auth/bff spine copy (CUSTOMER_BFF_URL) + two-tenant concurrent no-leak test + CustomerShell promoted into @heitsi/ui + authenticated (portal) shell
+
+**Wave 2** *(blocked on Wave 1)*
+
+- [ ] 09-02-PLAN.md — In-process JetStream→SSE hub + `GET /events` handler (WriteTimeout exemption + heartbeats) + customer-bff NATS wiring (first BFF consumer) + hub demux + two-tenant SSE no-leak tests
+
+**Wave 3** *(blocked on Wave 2)*
+
+- [ ] 09-04-PLAN.md — Same-origin SSE proxy route + useLiveLocations reconnect/backoff/polling-fallback hook + no-churn markers util + client-only MapLibre live map with Live/Stale/Reconnecting/Polling pill
+
+**Wave 4** *(blocked on Wave 3)*
+
+- [ ] 09-05-PLAN.md — Alert inbox + ack Server Action (+ live prepend) + GPS route replay/trip history + device health + plan/usage + dashboard landing
 
 ### Phase 10: AI/ADAS Ingestion
 
@@ -210,7 +227,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
 | 8. React (Next.js) Admin Portal | v1.1 | 5/5 | Complete   | 2026-06-24 |
-| 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
+| 9. Customer Portal + Live Updates | v1.1 | 0/5 | Planned | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |
 | 12. Geofences | v1.1 | 0/? | Not started | - |
