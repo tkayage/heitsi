@@ -459,9 +459,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 | A4 | The two-tenant concurrent test shape (Vitest `Promise.all` over the real `bffFetch` path) proves the no-leak property | Pattern 3 | MEDIUM — exact runner/harness is Claude's discretion; the *property* (per-request token, no module state) is the firm requirement |
 | A5 | `cache: "no-store"` is sufficient to prevent cross-tenant fetch caching in the pinned Next 15.x | Pitfall 4 | LOW — documented behavior; confirm against the exact 15.x patch |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **MISSING admin READ/LIST endpoints (BLOCKING for list screens).**
+> Resolved during planning (2026-06-24): Q1 → operator approved adding admin read endpoints; planned as Wave-1 plan 08-01 before the UI list screens. Q2 → generic `type:"oidc"` provider against `OIDC_ISSUER` (plan 08-02). Q3 → audience handled via Zitadel portal-client project grant; live one-real-token check deferred to a manual VALIDATION gate (08-VALIDATION.md). Q4 → cookie-based persisted `[data-theme]` (plan 08-03, Claude's discretion).
+
+1. **MISSING admin READ/LIST endpoints (BLOCKING for list screens).** `RESOLVED → plan 08-01 (Wave 1, early).`
    - What we know: Phase 7 shipped only **write** endpoints under `/admin/*` (POST/PATCH for customers, fleets, vehicles, devices, users; POST subscriptions). `admin-bff`'s only reads are `/vehicles/*` tracking, `/alerts`, `/devices/{id}/health`, `/entitlements`, `/admin/ping` — all over `read_model.*` tables. There are **no** `GET /admin/customers`, `/admin/fleets`, `/admin/vehicles`, `/admin/devices`, `/admin/users` list endpoints, and **no `read_model` projections** for these management entities (`read_model.*` covers alert/device_health/location/trip/subscription only). `[VERIFIED: codebase — api/routes.go, migrations grep]`
    - What's unclear: how the portal's list/detail screens (Customers, Fleets, Vehicles, Devices, Users tables in the UI-SPEC) get their rows.
    - Recommendation: **The planner MUST add admin read endpoints to `admin-bff`** (GET list + GET detail for customers/fleets/vehicles/devices/users), reading `gateway.*` source tables under `WithTenant` + the existing role gates — a backend sub-scope of this phase. This is real backend work the CONTEXT did not fully surface. Alternative (worse): descope the list screens to write-only forms. **Flag for discuss-phase / planner: this is the single biggest scope item and likely warrants its own plan/wave.**
