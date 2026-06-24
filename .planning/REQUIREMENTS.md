@@ -39,7 +39,7 @@
 
 ### Customer Portal (PORTAL)
 
-- [ ] **PORTAL-01**: React (Next.js App Router) customer portal (`apps/customer-portal`) with server-side OIDC login, talking to customer-bff
+- [x] **PORTAL-01**: React (Next.js App Router) customer portal (`apps/customer-portal`) with server-side OIDC login, talking to customer-bff
 - [x] **PORTAL-02**: Live map of the tenant's vehicles (MapLibre GL React) backed by a new batch `GET /vehicles/locations` endpoint
 - [ ] **PORTAL-03**: Per-vehicle route replay and trip history
 - [ ] **PORTAL-04**: Alert inbox with acknowledge
@@ -123,7 +123,7 @@
 | ADMIN-04 | Phase 8 | Complete |
 | ADMIN-05 | Phase 8 | Complete |
 | ADMIN-06 | Phase 8 | Complete |
-| PORTAL-01 | Phase 9 | Pending |
+| PORTAL-01 | Phase 9 | Complete |
 | PORTAL-02 | Phase 9 | Complete |
 | PORTAL-03 | Phase 9 | Pending |
 | PORTAL-04 | Phase 9 | Pending |

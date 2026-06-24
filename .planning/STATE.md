@@ -6,14 +6,14 @@ current_phase: 09
 current_phase_name: react-next-js-customer-portal-live-updates
 status: executing
 stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-06-24T17:17:45.989Z"
+last_updated: "2026-06-24T17:28:42.355Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 09 execution started
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 17
-  completed_plans: 13
+  completed_plans: 14
   percent: 38
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 09 (react-next-js-customer-portal-live-updates) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-06-24 — Phase 09 execution started
 
@@ -83,6 +83,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 08 P04 | ~6min | 3 tasks | 12 files |
 | Phase 08 P05 | ~12min | 3 tasks tasks | 18 files files |
 | Phase 09 P01 | 4min | 3 tasks | 6 files |
+| Phase 09 P03 | 14min | 3 tasks | 22 files |
 
 ## Accumulated Context
 
@@ -124,6 +125,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 08]: 08-05 deleteFleet/deleteVehicle omitted — no Phase-7 delete route (verified vs routes.go); Subscriptions reads GET /entitlements (no GET /admin/subscriptions by design), write stays POST /admin/subscriptions
 - [Phase ?]: [Phase 09]: 09-01 batch GET /vehicles/locations mounted customer-set-only
 - [Phase ?]: [Phase 09]: 09-01 ListVehicleLatestLocations :many has NO WHERE tenant_id (FORCE RLS + WithTenant is the gate); route in customer-only group inside mountCustomerRoutes, before mountTrackingRoutes, so chi resolves static /vehicles/locations ahead of /vehicles/{id}
+- [Phase ?]: Customer portal cloned the Phase-8 security spine 1:1 (CUSTOMER_BFF_URL, zero-module-state bffFetch); operator cross-tenant helpers dropped (customer single-tenant)
+- [Phase ?]: CustomerShell promoted into @heitsi/ui as a prop-driven .cnav top-nav over the AdminShell contract; ported from canonical hifi-styles.css .cnav (DesignSync MCP unavailable)
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -160,7 +163,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T17:17:10.358Z
+Last session: 2026-06-24T17:28:36.586Z
 Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
