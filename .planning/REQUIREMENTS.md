@@ -49,7 +49,7 @@
 
 ### Live Updates (SSE) — *differentiator*
 
-- [ ] **SSE-01**: The customer portal receives live position/alert updates via Server-Sent Events, with graceful fallback to polling
+- [x] **SSE-01**: The customer portal receives live position/alert updates via Server-Sent Events, with graceful fallback to polling
 
 ### AI/ADAS Ingestion (AIE) — *settles the ALR-06 carryover*
 
@@ -130,7 +130,7 @@
 | PORTAL-05 | Phase 9 | Pending |
 | PORTAL-06 | Phase 9 | Pending |
 | PORTAL-07 | Phase 9 | Pending |
-| SSE-01 | Phase 9 | Pending |
+| SSE-01 | Phase 9 | Complete |
 | AIE-01 | Phase 10 | Pending |
 | AIE-02 | Phase 10 | Pending |
 | AIE-03 | Phase 10 | Pending |

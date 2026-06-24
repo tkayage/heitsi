@@ -6,14 +6,14 @@ current_phase: 09
 current_phase_name: react-next-js-customer-portal-live-updates
 status: executing
 stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-06-24T17:28:42.355Z"
+last_updated: "2026-06-24T17:41:38.597Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 09 execution started
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 17
-  completed_plans: 14
+  completed_plans: 15
   percent: 38
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 09 (react-next-js-customer-portal-live-updates) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-06-24 — Phase 09 execution started
 
@@ -84,6 +84,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 08 P05 | ~12min | 3 tasks tasks | 18 files files |
 | Phase 09 P01 | 4min | 3 tasks | 6 files |
 | Phase 09 P03 | 14min | 3 tasks | 22 files |
+| Phase 09 P02 | 8min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -127,6 +128,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 09]: 09-01 ListVehicleLatestLocations :many has NO WHERE tenant_id (FORCE RLS + WithTenant is the gate); route in customer-only group inside mountCustomerRoutes, before mountTrackingRoutes, so chi resolves static /vehicles/locations ahead of /vehicles/{id}
 - [Phase ?]: Customer portal cloned the Phase-8 security spine 1:1 (CUSTOMER_BFF_URL, zero-module-state bffFetch); operator cross-tenant helpers dropped (customer single-tenant)
 - [Phase ?]: CustomerShell promoted into @heitsi/ui as a prop-driven .cnav top-nav over the AdminShell contract; ported from canonical hifi-styles.css .cnav (DesignSync MCP unavailable)
+- [Phase ?]: SSE hub is the FIRST NATS consumer in a BFF (deliberate BFF-01 inversion); ephemeral ack-immediately read-only tail
+- [Phase ?]: customer-bff NATS_URL is OPTIONAL — empty disables SSE (/events 503), keeping header-mode dev/tests unchanged
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -163,7 +166,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T17:28:36.586Z
+Last session: 2026-06-24T17:41:15.549Z
 Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
