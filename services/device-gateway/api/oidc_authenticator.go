@@ -199,18 +199,25 @@ func subHash(sub string) string {
 // to ONE canonical heitsi role by MOST-privileged-wins precedence
 // tenant-admin > operator > viewer. This matches the routes.go privilege hierarchy:
 // tenant-admin is the ONLY role admitted to the admin-only gates (/admin/ping,
-// POST /devices/{id}/commands), while read routes admit tenant-admin AND operator
-// (WR-01). A user holding BOTH operator and tenant-admin must therefore resolve to
-// tenant-admin, not be downgraded to operator and denied the admin routes. Role
-// names that are not already canonical but denote elevated access (e.g. an "admin"
-// or "owner" project role) fold to tenant-admin (Open Q1). It returns "" when no
-// role matches, so RequireRole denies (an empty role is not stashed in the request
-// context — see TenantContext).
+// POST /devices/{id}/commands), while read routes admit tenant-admin AND operator.
+// A user holding BOTH operator and tenant-admin must therefore resolve to
+// tenant-admin, not be downgraded to operator and denied the admin routes.
+//
+// WR-04 — fail-closed exact match ONLY. mapRole matches solely the canonical heitsi
+// role vocabulary (operator|tenant-admin|viewer, the AUTH-05 / 00019 set). It NO
+// LONGER folds IdP synonyms like "admin"/"owner" into tenant-admin: a silent synonym
+// elevation made privilege a function of IdP-side role naming, so a mis-provisioned or
+// unrelated "admin"/"owner" project role would have promoted its holder to the
+// highest-privilege heitsi role (the only one admitted to the command-write gate). Any
+// role name outside the canonical set is ignored; if no canonical role is present the
+// function returns "" so RequireRole denies (an empty role is not stashed in the
+// request context — see TenantContext). To grant heitsi admin via the IdP, provision
+// the exact "tenant-admin" project role — do not rely on a synonym.
 func mapRole(projectRoles map[string]map[string]string) string {
 	var sawAdmin, sawOperator, sawViewer bool
 	for name := range projectRoles {
 		switch name {
-		case "tenant-admin", "admin", "owner":
+		case "tenant-admin":
 			sawAdmin = true
 		case "operator":
 			sawOperator = true
