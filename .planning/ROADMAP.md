@@ -107,7 +107,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   3. No module-scoped/global request state in server components or route handlers (per-request context only); a two-tenant concurrent-request test proves no cross-tenant leak
   4. Server components / server actions / route handlers forward the user's session token to the BFF (never a god-mode service token); the UI issues no direct read-model writes
 
-**Plans**: 2/5 plans executed
+**Plans**: 3/5 plans executed
 **UI hint**: yes
 
 **Wave 1**
@@ -117,7 +117,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 **Wave 2** *(blocked on Wave 1)*
 
-- [ ] 08-03-PLAN.md — Shared reusable UI kit (packages/ui) + AdminShell layout + theme toggle + Dashboard + kit render test
+- [x] 08-03-PLAN.md — Shared reusable UI kit (packages/ui) + AdminShell layout + theme toggle + Dashboard + kit render test
 
 **Wave 3** *(blocked on Wave 2)*
 
@@ -209,7 +209,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
-| 8. React (Next.js) Admin Portal | v1.1 | 2/5 | In Progress|  |
+| 8. React (Next.js) Admin Portal | v1.1 | 3/5 | In Progress|  |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |

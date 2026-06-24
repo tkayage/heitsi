@@ -6,14 +6,14 @@ current_phase: 08
 current_phase_name: react-next-js-admin-portal
 status: executing
 stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-06-24T13:03:58.069Z"
+last_updated: "2026-06-24T13:19:27.856Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 08 execution started
 progress:
   total_phases: 8
   completed_phases: 2
   total_plans: 12
-  completed_plans: 9
+  completed_plans: 10
   percent: 25
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 08 (react-next-js-admin-portal) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-06-24 — Phase 08 execution started
 
@@ -73,6 +73,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 07 P04 | ~12min | 2 tasks | 3 files |
 | Phase 08 P01 | 25min | 3 tasks | 12 files |
 | Phase 08 P02 | ~10min | 3 tasks | 21 files |
+| Phase 08 P03 | 12min | 3 tasks | 24 files |
 
 ## Accumulated Context
 
@@ -106,6 +107,8 @@ Recent decisions affecting current work:
 - [Phase 08]: 08-02: bffFetch chokepoint holds zero module request state — token is always a per-call argument; only module value is the static ADMIN_BFF_URL. Two-tenant Promise.all concurrency test (lib-level, real bffFetch path) is the accepted automated ADMIN-06 no-leak gate
 - [Phase 08]: 08-02: pinned Next 15.5.19 (not 16), React 19.2.7, next-auth 5.0.0-beta.31; @vitejs/plugin-react pinned 5.2.0 (6.x needs vite8, vitest3 brings vite7); added @auth/core 0.41.2 devDep so @auth/core/jwt augmentation resolves under pnpm strict isolation
 - [Phase 08]: 08-02: theme persisted via server-readable cookie (hs-theme) read in root layout — correct data-theme on first paint, no light-flash (Q4)
+- [Phase ?]: Phase 8: rebuilt the Hi-Fi kit 1:1 against hifi-styles.css in a shared packages/ui (@heitsi/ui) workspace package; kit is prop-driven and portable to the Phase-9 customer portal
+- [Phase ?]: Phase 8: @heitsi/ui ships as TS source consumed via Next transpilePackages (no separate build); root layout wraps .hs (theme), AdminShell adds .app; theme persists via the hs-theme cookie (SSR, no flash)
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -142,7 +145,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T13:03:20.764Z
+Last session: 2026-06-24T13:18:47.959Z
 Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
