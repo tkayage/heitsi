@@ -235,6 +235,49 @@ func (q *Queries) ListTripsForVehicle(ctx context.Context, arg ListTripsForVehic
 	return items, nil
 }
 
+const listVehicleLatestLocations = `-- name: ListVehicleLatestLocations :many
+SELECT tenant_id, vehicle_id, device_id, latitude, longitude, speed, heading, last_position_at, updated_at
+FROM read_model.vehicle_latest_location
+ORDER BY vehicle_id
+`
+
+// Read API: GET /vehicles/locations. The batch latest-position read — every
+// vehicle's latest accepted position for the caller's tenant, in one call. Backs
+// the customer portal's initial live-map render and the polling fallback (PORTAL-02).
+// Carries NO explicit `WHERE/AND tenant_id = ...` predicate — FORCE ROW LEVEL
+// SECURITY plus the BFF's WithTenant(tenant) tx-local set_config is the sole gate
+// (the no-tenant-filter convention; the vehicle_latest_location tenant index serves
+// the scan). No params: the tenant is the tx context, not a query argument.
+func (q *Queries) ListVehicleLatestLocations(ctx context.Context) ([]ReadModelVehicleLatestLocation, error) {
+	rows, err := q.db.Query(ctx, listVehicleLatestLocations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadModelVehicleLatestLocation
+	for rows.Next() {
+		var i ReadModelVehicleLatestLocation
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.VehicleID,
+			&i.DeviceID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Speed,
+			&i.Heading,
+			&i.LastPositionAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openTrip = `-- name: OpenTrip :exec
 INSERT INTO read_model.trip
     (tenant_id, id, vehicle_id, device_id, started_at, distance_m, status, start_lat, start_lon)

@@ -88,6 +88,18 @@ SELECT tenant_id, vehicle_id, device_id, latitude, longitude, speed, heading, la
 FROM read_model.vehicle_latest_location
 WHERE vehicle_id = @vehicle_id;
 
+-- name: ListVehicleLatestLocations :many
+-- Read API: GET /vehicles/locations. The batch latest-position read — every
+-- vehicle's latest accepted position for the caller's tenant, in one call. Backs
+-- the customer portal's initial live-map render and the polling fallback (PORTAL-02).
+-- Carries NO explicit `WHERE/AND tenant_id = ...` predicate — FORCE ROW LEVEL
+-- SECURITY plus the BFF's WithTenant(tenant) tx-local set_config is the sole gate
+-- (the no-tenant-filter convention; the vehicle_latest_location tenant index serves
+-- the scan). No params: the tenant is the tx context, not a query argument.
+SELECT tenant_id, vehicle_id, device_id, latitude, longitude, speed, heading, last_position_at, updated_at
+FROM read_model.vehicle_latest_location
+ORDER BY vehicle_id;
+
 -- name: ListRoutePointsAfter :many
 -- Read API: GET /vehicles/:id/route?after=<cursor>. Cursor pagination by
 -- received_at (the ordering key), bounded by a limit. RLS scopes it (no tenant
