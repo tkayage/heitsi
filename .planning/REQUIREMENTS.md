@@ -45,7 +45,7 @@
 - [ ] **PORTAL-04**: Alert inbox with acknowledge
 - [ ] **PORTAL-05**: Device health view
 - [ ] **PORTAL-06**: Entitlements / plan + usage view
-- [ ] **PORTAL-07**: Live-map staleness indicator + in-place marker updates (no marker churn)
+- [x] **PORTAL-07**: Live-map staleness indicator + in-place marker updates (no marker churn)
 
 ### Live Updates (SSE) — *differentiator*
 
@@ -129,7 +129,7 @@
 | PORTAL-04 | Phase 9 | Pending |
 | PORTAL-05 | Phase 9 | Pending |
 | PORTAL-06 | Phase 9 | Pending |
-| PORTAL-07 | Phase 9 | Pending |
+| PORTAL-07 | Phase 9 | Complete |
 | SSE-01 | Phase 9 | Complete |
 | AIE-01 | Phase 10 | Pending |
 | AIE-02 | Phase 10 | Pending |

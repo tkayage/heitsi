@@ -137,7 +137,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. The map receives live position/alert updates via Server-Sent Events and falls back gracefully to polling when SSE is unavailable
   5. The same SSR foundation holds: no module-scoped/global request state on the server, the user's token is forwarded, and a concurrent two-tenant test proves no leak
 
-**Plans**: 3/5 plans executed
+**Plans**: 4/5 plans executed
 **UI hint**: yes
 
 **Wave 1**
@@ -151,7 +151,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 **Wave 3** *(blocked on Wave 2)*
 
-- [ ] 09-04-PLAN.md — Same-origin SSE proxy route + useLiveLocations reconnect/backoff/polling-fallback hook + no-churn markers util + client-only MapLibre live map with Live/Stale/Reconnecting/Polling pill
+- [x] 09-04-PLAN.md — Same-origin SSE proxy route + useLiveLocations reconnect/backoff/polling-fallback hook + no-churn markers util + client-only MapLibre live map with Live/Stale/Reconnecting/Polling pill
 
 **Wave 4** *(blocked on Wave 3)*
 
@@ -227,7 +227,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
 | 8. React (Next.js) Admin Portal | v1.1 | 5/5 | Complete   | 2026-06-24 |
-| 9. Customer Portal + Live Updates | v1.1 | 3/5 | In Progress|  |
+| 9. Customer Portal + Live Updates | v1.1 | 4/5 | In Progress|  |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |
 | 12. Geofences | v1.1 | 0/? | Not started | - |
