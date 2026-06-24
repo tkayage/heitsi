@@ -83,4 +83,34 @@ func TestRouteSetMounts(t *testing.T) {
 			t.Fatalf("customer GET location: got %d, want 403 (mounted, role-gated)", got)
 		}
 	})
+
+	// The batch latest-locations route (PORTAL-02 / threats T-09-02, T-09-03): it
+	// must be PRESENT on the customer set, ABSENT (404) on admin/gateway/mobile, and
+	// resolve to VehicleLocations — NOT collide with /vehicles/{id}/location (a 400
+	// from the {id} param parser would mean "locations" was parsed as an id).
+	const batchLocationsPath = "/vehicles/locations"
+	gateway := newHandler(RouteSetGateway)
+
+	t.Run("customer exposes the batch locations route", func(t *testing.T) {
+		got := probe(customer, http.MethodGet, batchLocationsPath)
+		// 403 ⇒ mounted + role-gated and the static segment resolved (not the {id}
+		// param route, which would 400). 404 ⇒ route absent; 400 ⇒ param collision.
+		if got == http.StatusNotFound {
+			t.Fatalf("customer must mount GET %s: got 404 (route absent)", batchLocationsPath)
+		}
+		if got == http.StatusBadRequest {
+			t.Fatalf("GET %s resolved to the {id} param route (400): static route must be registered first", batchLocationsPath)
+		}
+		if got != http.StatusForbidden {
+			t.Fatalf("customer GET %s: got %d, want 403 (mounted, role-gated, static-resolved)", batchLocationsPath, got)
+		}
+	})
+
+	t.Run("admin/gateway/mobile 404 the batch locations route", func(t *testing.T) {
+		for name, h := range map[string]http.Handler{"admin": admin, "gateway": gateway, "mobile": mobile} {
+			if got := probe(h, http.MethodGet, batchLocationsPath); got != http.StatusNotFound {
+				t.Fatalf("%s must NOT mount GET %s: got %d, want 404 (customer-set-only)", name, batchLocationsPath, got)
+			}
+		}
+	})
 }
