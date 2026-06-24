@@ -125,7 +125,8 @@ func mountAdminRoutes(r chi.Router, config *HandlerConfig) {
 // neither group, so it is forbidden on every write (T-07-11). The operator
 // cross-tenant override itself is enforced inside each handler by resolveTargetTenant
 // (T-07-10); the route gate is the coarse role boundary. Subscription assignment
-// (POST /admin/subscriptions) is reserved for Plan 04 and is NOT mounted here.
+// (POST /admin/subscriptions, MGMT-05) is operator-only and writes the gateway source
+// table + a CDC outbox row in one tx (Plan 04).
 func mountAdminWriteRoutes(r chi.Router, config *HandlerConfig) {
 	// Operator-only: tenancy roots (customers) + globally-scoped device lifecycle.
 	r.Group(func(r chi.Router) {
@@ -135,6 +136,10 @@ func mountAdminWriteRoutes(r chi.Router, config *HandlerConfig) {
 		r.Post("/admin/customers/{id}/deactivate", config.DeactivateCustomer)
 		r.Post("/admin/devices", config.RegisterDevice)
 		r.Post("/admin/devices/{id}/deactivate", config.DeactivateDevice)
+		// Subscription assignment (MGMT-05): operator-only. Writes the gateway source
+		// table + a telemetry.subscription.assigned outbox row in one tx; a tenant-admin
+		// is forbidden here (T-07-18). CDC projects the change to the read model.
+		r.Post("/admin/subscriptions", config.AssignSubscription)
 	})
 	// Operator OR tenant-admin: the in-tenant estate. A tenant-admin is pinned to its
 	// own tenant by resolveTargetTenant; an operator may target a foreign tenant.
