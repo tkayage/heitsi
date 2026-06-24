@@ -112,7 +112,43 @@ func mountAdminRoutes(r chi.Router, config *HandlerConfig) {
 	mountAlertRoutes(r, config)
 	mountDeviceHealthRoutes(r, config)
 	mountSubscriptionRoutes(r, config)
-	mountCommandRoutes(r, config) // admin-only command WRITE — admin set ONLY.
+	mountCommandRoutes(r, config)    // admin-only command WRITE — admin set ONLY.
+	mountAdminWriteRoutes(r, config) // entity CRUD write API — admin set ONLY (Phase 7).
+}
+
+// mountAdminWriteRoutes wires the role-gated entity-CRUD write API (MGMT-01..04/06)
+// onto the admin BFF ONLY — customer/mobile sets never call it, so those binaries
+// 404 every /admin write (threat T-07-15). Two RequireRole groups encode the access
+// policy: an OPERATOR-ONLY group for tenancy-root + cross-tenant operations (create
+// customers, register/deactivate devices) and an OPERATOR-OR-TENANT-ADMIN group for
+// the in-tenant estate (fleets, vehicles, device bind/unbind, users). viewer is in
+// neither group, so it is forbidden on every write (T-07-11). The operator
+// cross-tenant override itself is enforced inside each handler by resolveTargetTenant
+// (T-07-10); the route gate is the coarse role boundary. Subscription assignment
+// (POST /admin/subscriptions) is reserved for Plan 04 and is NOT mounted here.
+func mountAdminWriteRoutes(r chi.Router, config *HandlerConfig) {
+	// Operator-only: tenancy roots (customers) + globally-scoped device lifecycle.
+	r.Group(func(r chi.Router) {
+		r.Use(RequireRole("operator"))
+		r.Post("/admin/customers", config.CreateCustomer)
+		r.Patch("/admin/customers/{id}", config.UpdateCustomer)
+		r.Post("/admin/customers/{id}/deactivate", config.DeactivateCustomer)
+		r.Post("/admin/devices", config.RegisterDevice)
+		r.Post("/admin/devices/{id}/deactivate", config.DeactivateDevice)
+	})
+	// Operator OR tenant-admin: the in-tenant estate. A tenant-admin is pinned to its
+	// own tenant by resolveTargetTenant; an operator may target a foreign tenant.
+	r.Group(func(r chi.Router) {
+		r.Use(RequireRole("operator", "tenant-admin"))
+		r.Post("/admin/fleets", config.CreateFleet)
+		r.Patch("/admin/fleets/{id}", config.UpdateFleet)
+		r.Post("/admin/vehicles", config.CreateVehicle)
+		r.Patch("/admin/vehicles/{id}", config.UpdateVehicle)
+		r.Post("/admin/devices/{id}/bind", config.BindDevice)
+		r.Post("/admin/devices/{id}/unbind", config.UnbindDevice)
+		r.Post("/admin/users", config.CreateUser)
+		r.Patch("/admin/users/{id}", config.UpdateUserRole)
+	})
 }
 
 // mountCustomerRoutes wires the customer BFF surface (BFF-01): their fleet's
