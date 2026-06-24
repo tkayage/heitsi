@@ -31,27 +31,64 @@ declare module "next-auth" {
   }
 }
 
+// Fail fast at module load if the issuer is unset, rather than letting an
+// `undefined/.well-known/...` fetch URL masquerade as a routine refresh failure
+// (CR-01). A missing OIDC_ISSUER is a deployment misconfiguration, not a
+// runtime token-revocation, and must surface loudly here.
 const ISSUER = process.env.OIDC_ISSUER;
+if (!ISSUER) {
+  throw new Error(
+    "OIDC_ISSUER is not set — the admin portal cannot discover the token endpoint. Set OIDC_ISSUER to the Zitadel issuer URL.",
+  );
+}
+
+/** Marker thrown by refreshAccessToken so the jwt callback can distinguish a
+ * genuine config/transport failure from routine refresh-token revocation. Both
+ * still surface re-auth, but config failures are logged so they are observable. */
+class RefreshConfigError extends Error {}
 
 /**
  * Refresh the Zitadel access token using the stored refresh_token (Pitfall 5).
  * Hits the issuer's discovered token endpoint. On any failure the token is flagged
  * with `error` so the session surfaces a re-auth requirement rather than a stale 403.
+ *
+ * Order of operations (CR-01): the response status is checked BEFORE the body is
+ * parsed, and the body is validated, so a non-2xx refresh (expired/revoked refresh
+ * token) or a non-JSON proxy error page yields a deterministic error rather than a
+ * stray SyntaxError. Discovery/transport failures throw RefreshConfigError so the
+ * caller can log them as misconfiguration rather than silent re-auth churn.
  */
 async function refreshAccessToken(refreshToken: string): Promise<{
   accessToken: string;
   refreshToken: string;
   expiresAt: number;
 }> {
-  // Discover the token endpoint from the issuer's well-known config.
-  const discoveryRes = await fetch(
-    `${ISSUER}/.well-known/openid-configuration`,
-    { cache: "no-store" },
-  );
-  if (!discoveryRes.ok) throw new Error("oidc discovery failed");
-  const discovery = (await discoveryRes.json()) as { token_endpoint: string };
+  // Discover the token endpoint from the issuer's well-known config. A discovery
+  // failure (proxy 5xx, DNS, non-JSON body) is a CONFIG/transport problem, not a
+  // revoked refresh token — flag it so the caller can log it (CR-01).
+  let tokenEndpoint: string;
+  try {
+    const discoveryRes = await fetch(
+      `${ISSUER}/.well-known/openid-configuration`,
+      { cache: "no-store" },
+    );
+    if (!discoveryRes.ok) {
+      throw new RefreshConfigError(`oidc discovery failed: ${discoveryRes.status}`);
+    }
+    const discovery = (await discoveryRes.json()) as { token_endpoint?: string };
+    if (!discovery.token_endpoint) {
+      throw new RefreshConfigError("oidc discovery returned no token_endpoint");
+    }
+    tokenEndpoint = discovery.token_endpoint;
+  } catch (err) {
+    if (err instanceof RefreshConfigError) throw err;
+    // fetch/JSON-parse threw (network down, HTML error page) — still a config/transport failure.
+    throw new RefreshConfigError(
+      `oidc discovery transport error: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 
-  const res = await fetch(discovery.token_endpoint, {
+  const res = await fetch(tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -63,12 +100,22 @@ async function refreshAccessToken(refreshToken: string): Promise<{
     cache: "no-store",
   });
 
+  // Check status BEFORE parsing the body (CR-01). A non-2xx response on the
+  // refresh grant is the routine expired/revoked/rotated-away case; reading the
+  // body first risks a SyntaxError on a non-JSON proxy error page that would
+  // masquerade as something other than "refresh failed".
+  if (!res.ok) {
+    throw new Error(`refresh_token grant failed: ${res.status}`);
+  }
+
   const tokens = (await res.json()) as {
-    access_token: string;
+    access_token?: string;
     refresh_token?: string;
-    expires_in: number;
+    expires_in?: number;
   };
-  if (!res.ok) throw new Error("refresh_token grant failed");
+  if (!tokens.access_token || typeof tokens.expires_in !== "number") {
+    throw new Error("refresh_token grant returned no access_token");
+  }
 
   return {
     accessToken: tokens.access_token,
@@ -101,10 +148,18 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
       if (account) {
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
-        token.expiresAt =
-          typeof account.expires_at === "number"
-            ? account.expires_at
-            : undefined;
+        // Derive expiry deterministically (WR-01). Some IdPs omit `expires_at`
+        // but return `expires_in`; without this, expiresAt would be undefined and
+        // every subsequent request would treat a perfectly valid token as expired
+        // and burn a refresh round-trip. Prefer the absolute `expires_at`, fall
+        // back to now + `expires_in`, and only leave it undefined if neither is present.
+        if (typeof account.expires_at === "number") {
+          token.expiresAt = account.expires_at;
+        } else if (typeof account.expires_in === "number") {
+          token.expiresAt = Math.floor(Date.now() / 1000) + account.expires_in;
+        } else {
+          token.expiresAt = undefined;
+        }
         return token;
       }
 
@@ -124,7 +179,14 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         token.refreshToken = refreshed.refreshToken;
         token.expiresAt = refreshed.expiresAt;
         delete token.error;
-      } catch {
+      } catch (err) {
+        // A config/transport failure (unset issuer caught at module load, proxy
+        // 5xx, DNS) is distinct from routine refresh-token revocation: log it so a
+        // misconfiguration is observable rather than silently surfacing as re-auth
+        // churn (CR-01). Both still set the re-auth sentinel for the session.
+        if (err instanceof RefreshConfigError) {
+          console.error("[auth] token refresh blocked by OIDC config/transport error:", err.message);
+        }
         token.error = "RefreshAccessTokenError";
       }
       return token;
