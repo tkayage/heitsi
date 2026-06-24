@@ -6,14 +6,14 @@ current_phase: 08
 current_phase_name: react-next-js-admin-portal
 status: executing
 stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-06-24T13:19:27.856Z"
+last_updated: "2026-06-24T13:29:18.230Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 08 execution started
 progress:
   total_phases: 8
   completed_phases: 2
   total_plans: 12
-  completed_plans: 10
+  completed_plans: 11
   percent: 25
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 08 (react-next-js-admin-portal) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-06-24 — Phase 08 execution started
 
@@ -74,6 +74,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 08 P01 | 25min | 3 tasks | 12 files |
 | Phase 08 P02 | ~10min | 3 tasks | 21 files |
 | Phase 08 P03 | 12min | 3 tasks | 24 files |
+| Phase 08 P04 | ~6min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -109,6 +110,8 @@ Recent decisions affecting current work:
 - [Phase 08]: 08-02: theme persisted via server-readable cookie (hs-theme) read in root layout — correct data-theme on first paint, no light-flash (Q4)
 - [Phase ?]: Phase 8: rebuilt the Hi-Fi kit 1:1 against hifi-styles.css in a shared packages/ui (@heitsi/ui) workspace package; kit is prop-driven and portable to the Phase-9 customer portal
 - [Phase ?]: Phase 8: @heitsi/ui ships as TS source consumed via Next transpilePackages (no separate build); root layout wraps .hs (theme), AdminShell adds .app; theme persists via the hs-theme cookie (SSR, no flash)
+- [Phase ?]: 08-04: Customers + Users screens — RSC reads via bffFetch(forwarded token), writes via Server Actions to Phase-7 /admin/*; composed @heitsi/ui kit
+- [Phase ?]: 08-04: removeUser omitted — no remove/delete-user route in Phase-7 write API (verified vs routes.go); not fabricated
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -145,7 +148,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T13:18:47.959Z
+Last session: 2026-06-24T13:28:56.340Z
 Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
