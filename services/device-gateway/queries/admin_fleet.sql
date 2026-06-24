@@ -24,3 +24,20 @@ UPDATE gateway.fleets
 SET name = COALESCE(sqlc.narg('name')::text, name)
 WHERE tenant_id = @tenant_id AND id = @id
 RETURNING id, tenant_id, customer_id, name, created_at;
+
+-- name: ListFleets :many
+-- Admin READ (ADMIN-02/03). The leading tenant_id = @tenant_id predicate is the
+-- app-layer isolation (passed via WithTenant AND as this bound param, T-08-01),
+-- belt-and-suspenders with FORCE RLS on gateway.fleets. Columns in physical order →
+-- full sqlc.GatewayFleet model. row_limit bounds the page (T-08-04).
+SELECT id, tenant_id, customer_id, name, created_at
+FROM gateway.fleets
+WHERE tenant_id = @tenant_id
+ORDER BY created_at DESC
+LIMIT @row_limit;
+
+-- name: GetFleet :one
+-- Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+SELECT id, tenant_id, customer_id, name, created_at
+FROM gateway.fleets
+WHERE tenant_id = @tenant_id AND id = @id;

@@ -11,6 +11,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getVehicle = `-- name: GetVehicle :one
+SELECT id, tenant_id, fleet_id, plate, created_at
+FROM gateway.vehicles
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetVehicleParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+func (q *Queries) GetVehicle(ctx context.Context, arg GetVehicleParams) (GatewayVehicle, error) {
+	row := q.db.QueryRow(ctx, getVehicle, arg.TenantID, arg.ID)
+	var i GatewayVehicle
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.FleetID,
+		&i.Plate,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertVehicle = `-- name: InsertVehicle :one
 
 INSERT INTO gateway.vehicles (id, tenant_id, fleet_id, plate)
@@ -53,6 +78,49 @@ func (q *Queries) InsertVehicle(ctx context.Context, arg InsertVehicleParams) (G
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listVehicles = `-- name: ListVehicles :many
+SELECT id, tenant_id, fleet_id, plate, created_at
+FROM gateway.vehicles
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListVehiclesParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+// Admin READ (ADMIN-02/03). Leading tenant_id = @tenant_id is the app-layer scope
+// (via WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+// Columns in physical order → full sqlc.GatewayVehicle model. row_limit bounds the
+// page (T-08-04).
+func (q *Queries) ListVehicles(ctx context.Context, arg ListVehiclesParams) ([]GatewayVehicle, error) {
+	rows, err := q.db.Query(ctx, listVehicles, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayVehicle
+	for rows.Next() {
+		var i GatewayVehicle
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.FleetID,
+			&i.Plate,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateVehicle = `-- name: UpdateVehicle :one

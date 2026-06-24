@@ -35,3 +35,24 @@ UPDATE gateway.customers
 SET status = 'inactive'
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, name, status, created_at;
+
+-- name: ListCustomers :many
+-- Admin READ (Phase 8 portal list screens, ADMIN-02). gateway.customers has NO RLS
+-- (tenancy roots are RLS-free, Pitfall 3), so the leading tenant_id = @tenant_id
+-- predicate is the SOLE app-layer isolation — it is passed BOTH via WithTenant and
+-- as this explicit bound param (never interpolated, T-08-05). Columns are listed in
+-- the table's physical order so the regenerated return type is the full
+-- sqlc.GatewayCustomer model. row_limit clamps the page size (parseLimit, T-08-04).
+SELECT id, tenant_id, name, created_at, status
+FROM gateway.customers
+WHERE tenant_id = @tenant_id
+ORDER BY created_at DESC
+LIMIT @row_limit;
+
+-- name: GetCustomer :one
+-- Tenant-scoped detail read. The tenant_id predicate makes a cross-tenant id a 0-row
+-- result (pgx.ErrNoRows ⇒ the handler 404s, T-08-01). Columns in physical order →
+-- full sqlc.GatewayCustomer model.
+SELECT id, tenant_id, name, created_at, status
+FROM gateway.customers
+WHERE tenant_id = @tenant_id AND id = @id;

@@ -61,3 +61,20 @@ UPDATE gateway.devices
 SET status = 'inactive'
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, vehicle_id, serial, status, created_at;
+
+-- name: ListDevices :many
+-- Admin READ (ADMIN-02/05). Leading tenant_id = @tenant_id is the app-layer scope
+-- (via WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+-- Columns in physical order (status was added LAST by 00021) → full sqlc.GatewayDevice
+-- model. row_limit bounds the page (T-08-04).
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
+FROM gateway.devices
+WHERE tenant_id = @tenant_id
+ORDER BY created_at DESC
+LIMIT @row_limit;
+
+-- name: GetDevice :one
+-- Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
+FROM gateway.devices
+WHERE tenant_id = @tenant_id AND id = @id;

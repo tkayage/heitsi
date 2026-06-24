@@ -11,6 +11,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getFleet = `-- name: GetFleet :one
+SELECT id, tenant_id, customer_id, name, created_at
+FROM gateway.fleets
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetFleetParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+func (q *Queries) GetFleet(ctx context.Context, arg GetFleetParams) (GatewayFleet, error) {
+	row := q.db.QueryRow(ctx, getFleet, arg.TenantID, arg.ID)
+	var i GatewayFleet
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.CustomerID,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertFleet = `-- name: InsertFleet :one
 
 INSERT INTO gateway.fleets (id, tenant_id, customer_id, name)
@@ -54,6 +79,49 @@ func (q *Queries) InsertFleet(ctx context.Context, arg InsertFleetParams) (Gatew
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listFleets = `-- name: ListFleets :many
+SELECT id, tenant_id, customer_id, name, created_at
+FROM gateway.fleets
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListFleetsParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+// Admin READ (ADMIN-02/03). The leading tenant_id = @tenant_id predicate is the
+// app-layer isolation (passed via WithTenant AND as this bound param, T-08-01),
+// belt-and-suspenders with FORCE RLS on gateway.fleets. Columns in physical order →
+// full sqlc.GatewayFleet model. row_limit bounds the page (T-08-04).
+func (q *Queries) ListFleets(ctx context.Context, arg ListFleetsParams) ([]GatewayFleet, error) {
+	rows, err := q.db.Query(ctx, listFleets, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayFleet
+	for rows.Next() {
+		var i GatewayFleet
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerID,
+			&i.Name,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateFleet = `-- name: UpdateFleet :one

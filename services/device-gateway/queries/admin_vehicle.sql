@@ -26,3 +26,20 @@ SET plate    = COALESCE(sqlc.narg('plate')::text, plate),
     fleet_id = COALESCE(sqlc.narg('fleet_id')::uuid, fleet_id)
 WHERE tenant_id = @tenant_id AND id = @id
 RETURNING id, tenant_id, fleet_id, plate, created_at;
+
+-- name: ListVehicles :many
+-- Admin READ (ADMIN-02/03). Leading tenant_id = @tenant_id is the app-layer scope
+-- (via WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+-- Columns in physical order → full sqlc.GatewayVehicle model. row_limit bounds the
+-- page (T-08-04).
+SELECT id, tenant_id, fleet_id, plate, created_at
+FROM gateway.vehicles
+WHERE tenant_id = @tenant_id
+ORDER BY created_at DESC
+LIMIT @row_limit;
+
+-- name: GetVehicle :one
+-- Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+SELECT id, tenant_id, fleet_id, plate, created_at
+FROM gateway.vehicles
+WHERE tenant_id = @tenant_id AND id = @id;

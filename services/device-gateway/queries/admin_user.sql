@@ -30,3 +30,20 @@ UPDATE gateway.users
 SET role = $3
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, email, role, created_at;
+
+-- name: ListUsers :many
+-- Admin READ (ADMIN-05). Leading tenant_id = @tenant_id is the app-layer scope (via
+-- WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+-- Columns in physical order (idp_sub was added LAST) → full sqlc.GatewayUser model.
+-- row_limit bounds the page (T-08-04).
+SELECT id, tenant_id, email, role, created_at, idp_sub
+FROM gateway.users
+WHERE tenant_id = @tenant_id
+ORDER BY created_at DESC
+LIMIT @row_limit;
+
+-- name: GetUser :one
+-- Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+SELECT id, tenant_id, email, role, created_at, idp_sub
+FROM gateway.users
+WHERE tenant_id = @tenant_id AND id = @id;

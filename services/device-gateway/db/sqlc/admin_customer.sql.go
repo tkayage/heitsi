@@ -46,6 +46,33 @@ func (q *Queries) DeactivateCustomer(ctx context.Context, arg DeactivateCustomer
 	return i, err
 }
 
+const getCustomer = `-- name: GetCustomer :one
+SELECT id, tenant_id, name, created_at, status
+FROM gateway.customers
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetCustomerParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Tenant-scoped detail read. The tenant_id predicate makes a cross-tenant id a 0-row
+// result (pgx.ErrNoRows ⇒ the handler 404s, T-08-01). Columns in physical order →
+// full sqlc.GatewayCustomer model.
+func (q *Queries) GetCustomer(ctx context.Context, arg GetCustomerParams) (GatewayCustomer, error) {
+	row := q.db.QueryRow(ctx, getCustomer, arg.TenantID, arg.ID)
+	var i GatewayCustomer
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.Status,
+	)
+	return i, err
+}
+
 const insertCustomer = `-- name: InsertCustomer :one
 
 INSERT INTO gateway.customers (id, tenant_id, name)
@@ -93,6 +120,51 @@ func (q *Queries) InsertCustomer(ctx context.Context, arg InsertCustomerParams) 
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listCustomers = `-- name: ListCustomers :many
+SELECT id, tenant_id, name, created_at, status
+FROM gateway.customers
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListCustomersParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+// Admin READ (Phase 8 portal list screens, ADMIN-02). gateway.customers has NO RLS
+// (tenancy roots are RLS-free, Pitfall 3), so the leading tenant_id = @tenant_id
+// predicate is the SOLE app-layer isolation — it is passed BOTH via WithTenant and
+// as this explicit bound param (never interpolated, T-08-05). Columns are listed in
+// the table's physical order so the regenerated return type is the full
+// sqlc.GatewayCustomer model. row_limit clamps the page size (parseLimit, T-08-04).
+func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([]GatewayCustomer, error) {
+	rows, err := q.db.Query(ctx, listCustomers, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayCustomer
+	for rows.Next() {
+		var i GatewayCustomer
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateCustomer = `-- name: UpdateCustomer :one

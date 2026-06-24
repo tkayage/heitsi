@@ -11,6 +11,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getUser = `-- name: GetUser :one
+SELECT id, tenant_id, email, role, created_at, idp_sub
+FROM gateway.users
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetUserParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (GatewayUser, error) {
+	row := q.db.QueryRow(ctx, getUser, arg.TenantID, arg.ID)
+	var i GatewayUser
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Role,
+		&i.CreatedAt,
+		&i.IdpSub,
+	)
+	return i, err
+}
+
 const insertUser = `-- name: InsertUser :one
 
 INSERT INTO gateway.users (id, tenant_id, email, role)
@@ -65,6 +91,50 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (InsertU
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT id, tenant_id, email, role, created_at, idp_sub
+FROM gateway.users
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListUsersParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+// Admin READ (ADMIN-05). Leading tenant_id = @tenant_id is the app-layer scope (via
+// WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+// Columns in physical order (idp_sub was added LAST) → full sqlc.GatewayUser model.
+// row_limit bounds the page (T-08-04).
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]GatewayUser, error) {
+	rows, err := q.db.Query(ctx, listUsers, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayUser
+	for rows.Next() {
+		var i GatewayUser
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Email,
+			&i.Role,
+			&i.CreatedAt,
+			&i.IdpSub,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateUserRole = `-- name: UpdateUserRole :one

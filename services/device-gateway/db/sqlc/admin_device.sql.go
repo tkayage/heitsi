@@ -128,6 +128,76 @@ func (q *Queries) GetAdminDeviceBySerial(ctx context.Context, arg GetAdminDevice
 	return i, err
 }
 
+const getDevice = `-- name: GetDevice :one
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
+FROM gateway.devices
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetDeviceParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Tenant-scoped detail read; a cross-tenant id is a 0-row result ⇒ 404 (T-08-01).
+func (q *Queries) GetDevice(ctx context.Context, arg GetDeviceParams) (GatewayDevice, error) {
+	row := q.db.QueryRow(ctx, getDevice, arg.TenantID, arg.ID)
+	var i GatewayDevice
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.VehicleID,
+		&i.Serial,
+		&i.CreatedAt,
+		&i.Status,
+	)
+	return i, err
+}
+
+const listDevices = `-- name: ListDevices :many
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
+FROM gateway.devices
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+LIMIT $2
+`
+
+type ListDevicesParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+// Admin READ (ADMIN-02/05). Leading tenant_id = @tenant_id is the app-layer scope
+// (via WithTenant AND this bound param, T-08-01), with FORCE RLS as the DB backstop.
+// Columns in physical order (status was added LAST by 00021) → full sqlc.GatewayDevice
+// model. row_limit bounds the page (T-08-04).
+func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]GatewayDevice, error) {
+	rows, err := q.db.Query(ctx, listDevices, arg.TenantID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GatewayDevice
+	for rows.Next() {
+		var i GatewayDevice
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.VehicleID,
+			&i.Serial,
+			&i.CreatedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const registerDeviceBySerial = `-- name: RegisterDeviceBySerial :one
 
 INSERT INTO gateway.devices (id, tenant_id, serial)
