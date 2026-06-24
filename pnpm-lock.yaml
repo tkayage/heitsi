@@ -23,6 +23,9 @@ importers:
         specifier: 19.2.7
         version: 19.2.7(react@19.2.7)
     devDependencies:
+      '@auth/core':
+        specifier: 0.41.2
+        version: 0.41.2
       '@eslint/eslintrc':
         specifier: 3.3.5
         version: 3.3.5

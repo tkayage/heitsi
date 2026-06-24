@@ -19,6 +19,7 @@ node_modules/
 .next/
 .env.local
 .env*.local
+*.tsbuildinfo
 # Playwright artifacts
 test-results/
 playwright-report/
