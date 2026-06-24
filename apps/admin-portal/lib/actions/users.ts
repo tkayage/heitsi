@@ -20,40 +20,22 @@
 // the route. Documented as a deviation in the plan SUMMARY.
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  requireToken,
+  toActionError,
+  withTargetTenant,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful user mutation. */
 const USERS_PATH = "/users";
 
 /** The server-side role vocabulary (mirrors admin_common.go allowedUserRoles). */
 export type UserRole = "operator" | "tenant-admin" | "viewer";
-
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-function toActionError(err: unknown): ActionResult {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
-
-function withTargetTenant(path: string, targetTenantId?: string | null): string {
-  if (!targetTenantId) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}target_tenant_id=${encodeURIComponent(targetTenantId)}`;
-}
 
 /**
  * inviteUser — POST /admin/users with {email, role} (+ target_tenant_id when an operator
@@ -63,6 +45,9 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
   const email = String(formData.get("email") ?? "").trim();
   const role = String(formData.get("role") ?? "") as UserRole;
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { email: string; role: string; target_tenant_id?: string } = { email, role };
   if (targetTenantId) body.target_tenant_id = targetTenantId;
@@ -85,6 +70,9 @@ export async function updateUserRole(formData: FormData): Promise<ActionResult> 
   const id = String(formData.get("id") ?? "");
   const role = String(formData.get("role") ?? "") as UserRole;
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   try {
     const token = await requireToken();

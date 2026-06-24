@@ -21,37 +21,19 @@
 // a deleteVehicle action is intentionally NOT implemented. Documented as a deviation in the SUMMARY.
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  requireToken,
+  toActionError,
+  withTargetTenant,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful vehicle mutation. */
 const VEHICLES_PATH = "/vehicles";
-
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-function toActionError(err: unknown): ActionResult {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
-
-function withTargetTenant(path: string, targetTenantId?: string | null): string {
-  if (!targetTenantId) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}target_tenant_id=${encodeURIComponent(targetTenantId)}`;
-}
 
 /**
  * createVehicle — POST /admin/vehicles with {fleet_id?, plate?} (+ target_tenant_id when an
@@ -61,6 +43,9 @@ export async function createVehicle(formData: FormData): Promise<ActionResult> {
   const fleetId = (String(formData.get("fleet_id") ?? "").trim()) || undefined;
   const plate = (String(formData.get("plate") ?? "").trim()) || undefined;
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { fleet_id?: string; plate?: string; target_tenant_id?: string } = {};
   if (fleetId) body.fleet_id = fleetId;
@@ -86,6 +71,9 @@ export async function updateVehicle(formData: FormData): Promise<ActionResult> {
   const fleetId = (String(formData.get("fleet_id") ?? "").trim()) || undefined;
   const plate = (String(formData.get("plate") ?? "").trim()) || undefined;
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { fleet_id?: string; plate?: string } = {};
   if (fleetId) body.fleet_id = fleetId;

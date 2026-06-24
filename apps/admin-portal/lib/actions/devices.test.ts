@@ -56,9 +56,9 @@ describe("registerDevice (ADMIN-03 / MGMT-04 register-by-serial contract)", () =
   });
 
   it("includes target_tenant_id in the body when an operator targets a tenant", async () => {
-    await registerDevice(fd({ serial: "MC105-XYZ-002", target_tenant_id: "tenant-b" }));
+    await registerDevice(fd({ serial: "MC105-XYZ-002", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { opts } = lastCall();
-    expect(opts.body).toEqual({ serial: "MC105-XYZ-002", target_tenant_id: "tenant-b" });
+    expect(opts.body).toEqual({ serial: "MC105-XYZ-002", target_tenant_id: "11111111-1111-4111-8111-111111111111" });
   });
 
   it("surfaces the BFF conflict envelope when the serial is already registered (409)", async () => {
@@ -84,9 +84,9 @@ describe("bindDevice (ADMIN-03 / MGMT-04 bind contract — the MC105→tracking 
   });
 
   it("rides the operator override on the query string", async () => {
-    await bindDevice(fd({ id: "dev-1", vehicle_id: "veh-9", target_tenant_id: "tenant-b" }));
+    await bindDevice(fd({ id: "dev-1", vehicle_id: "veh-9", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { path } = lastCall();
-    expect(path).toBe("/admin/devices/dev-1/bind?target_tenant_id=tenant-b");
+    expect(path).toBe("/admin/devices/dev-1/bind?target_tenant_id=11111111-1111-4111-8111-111111111111");
   });
 
   it("surfaces the bind-conflict envelope (serial already bound → 409)", async () => {
@@ -117,9 +117,9 @@ describe("unbindDevice (ADMIN-03 / MGMT-04 unbind contract)", () => {
   });
 
   it("rides the operator override on the query string", async () => {
-    await unbindDevice(fd({ id: "dev-1", target_tenant_id: "tenant-b" }));
+    await unbindDevice(fd({ id: "dev-1", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { path } = lastCall();
-    expect(path).toBe("/admin/devices/dev-1/unbind?target_tenant_id=tenant-b");
+    expect(path).toBe("/admin/devices/dev-1/unbind?target_tenant_id=11111111-1111-4111-8111-111111111111");
   });
 });
 

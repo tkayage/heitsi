@@ -19,45 +19,19 @@
 // string (targetTenantFromQuery); for create it rides the body DTO — matching the Go handlers.
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  requireToken,
+  toActionError,
+  withTargetTenant,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful customer mutation. */
 const CUSTOMERS_PATH = "/customers";
-
-/**
- * The shape every customer Server Action returns to the client screen. On success the
- * form clears + a toast fires; on a BFF error the {error,code,fields} envelope drives
- * field-level error rendering (UI-SPEC form-validation contract).
- */
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-/** Resolve the logged-in user's access token per-request. Never a module variable. */
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-/** Normalize a thrown BffFetchError into the field-level ActionResult the form renders. */
-function toActionError(err: unknown): ActionResult {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
-
-/** Append the operator override as ?target_tenant_id= on a path-addressed route. */
-function withTargetTenant(path: string, targetTenantId?: string | null): string {
-  if (!targetTenantId) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}target_tenant_id=${encodeURIComponent(targetTenantId)}`;
-}
 
 /**
  * createCustomer — POST /admin/customers with {name} (+ target_tenant_id when an operator
@@ -66,6 +40,9 @@ function withTargetTenant(path: string, targetTenantId?: string | null): string 
 export async function createCustomer(formData: FormData): Promise<ActionResult> {
   const name = String(formData.get("name") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { name: string; target_tenant_id?: string } = { name };
   if (targetTenantId) body.target_tenant_id = targetTenantId;
@@ -89,6 +66,9 @@ export async function updateCustomer(formData: FormData): Promise<ActionResult> 
   const name = String(formData.get("name") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
 
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
+
   try {
     const token = await requireToken();
     await bffFetch(withTargetTenant(`/admin/customers/${id}`, targetTenantId), {
@@ -110,6 +90,9 @@ export async function updateCustomer(formData: FormData): Promise<ActionResult> 
 export async function deactivateCustomer(formData: FormData): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   try {
     const token = await requireToken();

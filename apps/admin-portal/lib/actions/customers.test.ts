@@ -61,9 +61,21 @@ describe("createCustomer (ADMIN-02 write contract)", () => {
   });
 
   it("includes target_tenant_id in the body when an operator targets a tenant", async () => {
-    await createCustomer(fd({ name: "Beta Co", target_tenant_id: "tenant-b" }));
+    await createCustomer(fd({ name: "Beta Co", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { opts } = lastCall();
-    expect(opts.body).toEqual({ name: "Beta Co", target_tenant_id: "tenant-b" });
+    expect(opts.body).toEqual({ name: "Beta Co", target_tenant_id: "11111111-1111-4111-8111-111111111111" });
+  });
+
+  it("rejects a non-UUID target_tenant_id before forwarding (WR-05)", async () => {
+    const res = await createCustomer(fd({ name: "Beta Co", target_tenant_id: "not-a-uuid" }));
+    expect(res).toEqual({
+      ok: false,
+      error: "Invalid target tenant.",
+      code: "invalid_target_tenant_id",
+      fields: { target_tenant_id: "Must be a valid tenant UUID." },
+    });
+    // The malformed override must NOT be round-tripped to the BFF.
+    expect(bffFetch).not.toHaveBeenCalled();
   });
 
   it("surfaces the BFF {error,code,fields} envelope for field-level errors", async () => {
@@ -94,9 +106,9 @@ describe("updateCustomer (ADMIN-02 write contract)", () => {
   });
 
   it("rides the operator override on the query string", async () => {
-    await updateCustomer(fd({ id: "cust-1", name: "X", target_tenant_id: "tenant-b" }));
+    await updateCustomer(fd({ id: "cust-1", name: "X", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { path } = lastCall();
-    expect(path).toBe("/admin/customers/cust-1?target_tenant_id=tenant-b");
+    expect(path).toBe("/admin/customers/cust-1?target_tenant_id=11111111-1111-4111-8111-111111111111");
   });
 });
 

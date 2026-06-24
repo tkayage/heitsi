@@ -20,40 +20,19 @@
 // violate the write contract. Documented as a deviation in the plan SUMMARY.
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  requireToken,
+  toActionError,
+  withTargetTenant,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful fleet mutation. */
 const FLEETS_PATH = "/fleets";
-
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-/** Resolve the logged-in user's access token per-request. Never a module variable. */
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-/** Normalize a thrown BffFetchError into the field-level ActionResult the form renders. */
-function toActionError(err: unknown): ActionResult {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
-
-/** Append the operator override as ?target_tenant_id= on a path-addressed route. */
-function withTargetTenant(path: string, targetTenantId?: string | null): string {
-  if (!targetTenantId) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}target_tenant_id=${encodeURIComponent(targetTenantId)}`;
-}
 
 /**
  * createFleet — POST /admin/fleets with {customer_id, name} (+ target_tenant_id when an operator
@@ -63,6 +42,9 @@ export async function createFleet(formData: FormData): Promise<ActionResult> {
   const customerId = String(formData.get("customer_id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { customer_id: string; name: string; target_tenant_id?: string } = {
     customer_id: customerId,
@@ -88,6 +70,9 @@ export async function updateFleet(formData: FormData): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const name = String(formData.get("name") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   try {
     const token = await requireToken();

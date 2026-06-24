@@ -20,45 +20,26 @@
 // error via the {error,code} envelope (409 → the UI surfaces the bind-conflict copy).
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  type ActionError,
+  requireToken,
+  toActionError,
+  withTargetTenant,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful device mutation. */
 const DEVICES_PATH = "/devices";
 
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
 /**
  * registerDevice returns the new device id on success so the onboarding stepper can carry it
- * into the bind step without a re-fetch.
+ * into the bind step without a re-fetch. The failure half reuses the shared ActionError shape.
  */
-export type RegisterResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-function toActionError(err: unknown): { ok: false; error: string; code?: string; fields?: Record<string, string> } {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
-
-function withTargetTenant(path: string, targetTenantId?: string | null): string {
-  if (!targetTenantId) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}target_tenant_id=${encodeURIComponent(targetTenantId)}`;
-}
+export type RegisterResult = { ok: true; id: string } | ActionError;
 
 /**
  * registerDevice — POST /admin/devices with {serial} (+ target_tenant_id when an operator targets
@@ -69,6 +50,9 @@ function withTargetTenant(path: string, targetTenantId?: string | null): string 
 export async function registerDevice(formData: FormData): Promise<RegisterResult> {
   const serial = String(formData.get("serial") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { serial: string; target_tenant_id?: string } = { serial };
   if (targetTenantId) body.target_tenant_id = targetTenantId;
@@ -98,6 +82,9 @@ export async function bindDevice(formData: FormData): Promise<ActionResult> {
   const vehicleId = String(formData.get("vehicle_id") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
 
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
+
   try {
     const token = await requireToken();
     await bffFetch(withTargetTenant(`/admin/devices/${id}/bind`, targetTenantId), {
@@ -120,6 +107,9 @@ export async function unbindDevice(formData: FormData): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
 
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
+
   try {
     const token = await requireToken();
     await bffFetch(withTargetTenant(`/admin/devices/${id}/unbind`, targetTenantId), {
@@ -140,6 +130,9 @@ export async function unbindDevice(formData: FormData): Promise<ActionResult> {
 export async function deactivateDevice(formData: FormData): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   try {
     const token = await requireToken();

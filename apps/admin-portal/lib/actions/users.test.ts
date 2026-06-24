@@ -55,12 +55,12 @@ describe("inviteUser (ADMIN-05 write contract)", () => {
   });
 
   it("includes target_tenant_id in the body when an operator targets a tenant", async () => {
-    await inviteUser(fd({ email: "a@b.test", role: "tenant-admin", target_tenant_id: "tenant-b" }));
+    await inviteUser(fd({ email: "a@b.test", role: "tenant-admin", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { opts } = lastCall();
     expect(opts.body).toEqual({
       email: "a@b.test",
       role: "tenant-admin",
-      target_tenant_id: "tenant-b",
+      target_tenant_id: "11111111-1111-4111-8111-111111111111",
     });
   });
 
@@ -92,8 +92,8 @@ describe("updateUserRole (ADMIN-05 write contract)", () => {
   });
 
   it("rides the operator override on the query string", async () => {
-    await updateUserRole(fd({ id: "user-1", role: "viewer", target_tenant_id: "tenant-b" }));
+    await updateUserRole(fd({ id: "user-1", role: "viewer", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { path } = lastCall();
-    expect(path).toBe("/admin/users/user-1?target_tenant_id=tenant-b");
+    expect(path).toBe("/admin/users/user-1?target_tenant_id=11111111-1111-4111-8111-111111111111");
   });
 });

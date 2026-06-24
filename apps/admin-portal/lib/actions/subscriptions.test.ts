@@ -58,9 +58,9 @@ describe("assignSubscription (ADMIN-04 / MGMT-05 write contract)", () => {
   });
 
   it("includes target_tenant_id in the body when an operator targets a tenant", async () => {
-    await assignSubscription(fd({ plan_code: "enterprise", target_tenant_id: "tenant-b" }));
+    await assignSubscription(fd({ plan_code: "enterprise", target_tenant_id: "11111111-1111-4111-8111-111111111111" }));
     const { opts } = lastCall();
-    expect(opts.body).toEqual({ plan_code: "enterprise", target_tenant_id: "tenant-b" });
+    expect(opts.body).toEqual({ plan_code: "enterprise", target_tenant_id: "11111111-1111-4111-8111-111111111111" });
   });
 
   it("never writes the read model — the only call is the POST to /admin/subscriptions", async () => {

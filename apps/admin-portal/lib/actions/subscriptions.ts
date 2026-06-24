@@ -16,31 +16,18 @@
 // an unknown code → 400 with the {fields:{plan_code}} envelope.
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
-import { bffFetch, type BffError } from "@/lib/bff";
+import { bffFetch } from "@/lib/bff";
+import {
+  type ActionResult,
+  requireToken,
+  toActionError,
+  validateTargetTenant,
+} from "@/lib/actions/_shared";
+
+export type { ActionResult };
 
 /** The list route revalidated after a successful subscription assignment. */
 const SUBSCRIPTIONS_PATH = "/subscriptions";
-
-export type ActionResult =
-  | { ok: true }
-  | { ok: false; error: string; code?: string; fields?: Record<string, string> };
-
-async function requireToken(): Promise<string> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) throw new Error("unauthenticated");
-  return token;
-}
-
-function toActionError(err: unknown): ActionResult {
-  const bff = (err as { bff?: BffError })?.bff;
-  if (bff) {
-    return { ok: false, error: bff.error, code: bff.code, fields: bff.fields };
-  }
-  const message = err instanceof Error ? err.message : "Something went wrong";
-  return { ok: false, error: message };
-}
 
 /**
  * assignSubscription — POST /admin/subscriptions with {plan_code} (+ target_tenant_id when an
@@ -50,6 +37,9 @@ function toActionError(err: unknown): ActionResult {
 export async function assignSubscription(formData: FormData): Promise<ActionResult> {
   const planCode = String(formData.get("plan_code") ?? "").trim();
   const targetTenantId = (formData.get("target_tenant_id") as string | null) || undefined;
+
+  const invalidTenant = validateTargetTenant(targetTenantId);
+  if (invalidTenant) return invalidTenant;
 
   const body: { plan_code: string; target_tenant_id?: string } = { plan_code: planCode };
   if (targetTenantId) body.target_tenant_id = targetTenantId;
