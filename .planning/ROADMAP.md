@@ -29,7 +29,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 - [x] **Phase 6: OIDC / IdP Auth** - Real OIDC login behind the existing `Authenticator`; `tenant_id`/`role` from JWKS-verified claims only (completed 2026-06-23)
 - [x] **Phase 7: Admin Write-Path API** - Tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` source tables with RLS `WITH CHECK` (completed 2026-06-24)
-- [ ] **Phase 8: React (Next.js) Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design
+- [x] **Phase 8: React (Next.js) Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design (completed 2026-06-24)
 - [ ] **Phase 9: React (Next.js) Customer Portal + Live Updates** - Tenant tracking/trips/alerts/health/entitlements UI with MapLibre + SSE live map
 - [ ] **Phase 10: AI/ADAS Ingestion** - Golden-frame spike, decode 0x64/0x65, emit `device_ai_event`, raise `alert_source='ai'` alerts
 - [ ] **Phase 11: Real Notification Providers** - AWS SES (email), Infobip (SMS + WhatsApp), Firebase (push) behind the `Sender`, with token registration
@@ -107,7 +107,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   3. No module-scoped/global request state in server components or route handlers (per-request context only); a two-tenant concurrent-request test proves no cross-tenant leak
   4. Server components / server actions / route handlers forward the user's session token to the BFF (never a god-mode service token); the UI issues no direct read-model writes
 
-**Plans**: 4/5 plans executed
+**Plans**: 5/5 plans complete
 **UI hint**: yes
 
 **Wave 1**
@@ -122,7 +122,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 **Wave 3** *(blocked on Wave 2)*
 
 - [x] 08-04-PLAN.md — Customers + Users & Roles screens (RSC reads + Server Action writes) with write-contract unit tests
-- [ ] 08-05-PLAN.md — Fleets/Vehicles/Devices + Device Onboarding (serial register+bind) + Subscriptions + Settings screens
+- [x] 08-05-PLAN.md — Fleets/Vehicles/Devices + Device Onboarding (serial register+bind) + Subscriptions + Settings screens
 
 ### Phase 9: React (Next.js) Customer Portal + Live Updates
 
@@ -209,7 +209,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
-| 8. React (Next.js) Admin Portal | v1.1 | 4/5 | In Progress|  |
+| 8. React (Next.js) Admin Portal | v1.1 | 5/5 | Complete   | 2026-06-24 |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |

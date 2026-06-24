@@ -4,17 +4,17 @@ milestone: v1.1
 milestone_name: Integrations + Web Portals
 current_phase: 08
 current_phase_name: react-next-js-admin-portal
-status: executing
+status: verifying
 stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-06-24T13:29:18.230Z"
+last_updated: "2026-06-24T13:42:35.167Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 08 execution started
 progress:
   total_phases: 8
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 12
-  completed_plans: 11
-  percent: 25
+  completed_plans: 12
+  percent: 38
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 
 Phase: 08 (react-next-js-admin-portal) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-06-24 — Phase 08 execution started
 
 Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
@@ -75,6 +75,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 08 P02 | ~10min | 3 tasks | 21 files |
 | Phase 08 P03 | 12min | 3 tasks | 24 files |
 | Phase 08 P04 | ~6min | 3 tasks | 12 files |
+| Phase 08 P05 | ~12min | 3 tasks tasks | 18 files files |
 
 ## Accumulated Context
 
@@ -112,6 +113,8 @@ Recent decisions affecting current work:
 - [Phase ?]: Phase 8: @heitsi/ui ships as TS source consumed via Next transpilePackages (no separate build); root layout wraps .hs (theme), AdminShell adds .app; theme persists via the hs-theme cookie (SSR, no flash)
 - [Phase ?]: 08-04: Customers + Users screens — RSC reads via bffFetch(forwarded token), writes via Server Actions to Phase-7 /admin/*; composed @heitsi/ui kit
 - [Phase ?]: 08-04: removeUser omitted — no remove/delete-user route in Phase-7 write API (verified vs routes.go); not fabricated
+- [Phase ?]: [Phase 08]: 08-05 Fleets/Vehicles/Devices/Onboarding/Subscriptions/Settings screens delivered — RSC bffFetch(forwarded token) reads, Server-Action writes to Phase-7 /admin/*; ADMIN-03+ADMIN-04 done
+- [Phase ?]: [Phase 08]: 08-05 deleteFleet/deleteVehicle omitted — no Phase-7 delete route (verified vs routes.go); Subscriptions reads GET /entitlements (no GET /admin/subscriptions by design), write stays POST /admin/subscriptions
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -148,7 +151,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T13:28:56.340Z
+Last session: 2026-06-24T13:42:11.645Z
 Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
