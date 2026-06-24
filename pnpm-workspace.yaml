@@ -1,5 +1,9 @@
-# JS workspace for heitsi web apps ONLY.
-# Scoped to apps/* — does NOT include services/ or the Go packages/ (those live under go.work).
-# Pitfall 7 (08-RESEARCH.md): keep the pnpm workspace from scanning Go module dirs.
+# JS workspace for heitsi web apps + shared JS/TS packages ONLY.
+# Scoped to apps/* + packages/ui — does NOT include services/ or the Go packages/
+# (those live under go.work and have no package.json, so pnpm ignores them).
+# Pitfall 7 (08-RESEARCH.md): keep the pnpm workspace from scanning Go module dirs —
+# packages/ui is the ONLY pnpm-managed dir under packages/ (it has a package.json);
+# packages/shared-config|shared-events|shared-logger remain Go-only.
 packages:
   - "apps/*"
+  - "packages/ui"

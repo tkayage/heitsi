@@ -12,6 +12,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@heitsi/ui": "workspace:*",
     "next": "15.5.19",
     "next-auth": "5.0.0-beta.31",
     "react": "19.2.7",
