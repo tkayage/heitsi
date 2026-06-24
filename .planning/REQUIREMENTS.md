@@ -18,13 +18,13 @@
 
 ### Management / Admin Write-Path API (MGMT)
 
-- [ ] **MGMT-01**: An operator can create / update / deactivate a customer (tenant)
-- [ ] **MGMT-02**: An operator or tenant-admin can create / update / delete fleets
-- [ ] **MGMT-03**: An operator or tenant-admin can create / update / delete vehicles
-- [ ] **MGMT-04**: An operator can register / bind / unbind a device by globally-unique serial (the link that makes a real MC105 appear in tracking)
+- [x] **MGMT-01**: An operator can create / update / deactivate a customer (tenant)
+- [x] **MGMT-02**: An operator or tenant-admin can create / update / delete fleets
+- [x] **MGMT-03**: An operator or tenant-admin can create / update / delete vehicles
+- [x] **MGMT-04**: An operator can register / bind / unbind a device by globally-unique serial (the link that makes a real MC105 appear in tracking)
 - [ ] **MGMT-05**: An operator can assign or change a tenant's subscription plan; the write also emits an `outbox_event` so CDC propagates it to the read model
-- [ ] **MGMT-06**: An operator or tenant-admin can manage users and their roles
-- [ ] **MGMT-07**: All management writes go to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected; no writes to read-model tables
+- [x] **MGMT-06**: An operator or tenant-admin can manage users and their roles
+- [x] **MGMT-07**: All management writes go to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected; no writes to read-model tables
 
 ### Admin Portal (ADMIN)
 
@@ -110,13 +110,13 @@
 | AUTH-03 | Phase 6 | Complete |
 | AUTH-04 | Phase 6 | Complete |
 | AUTH-05 | Phase 6 | Complete |
-| MGMT-01 | Phase 7 | Pending |
-| MGMT-02 | Phase 7 | Pending |
-| MGMT-03 | Phase 7 | Pending |
-| MGMT-04 | Phase 7 | Pending |
+| MGMT-01 | Phase 7 | Complete |
+| MGMT-02 | Phase 7 | Complete |
+| MGMT-03 | Phase 7 | Complete |
+| MGMT-04 | Phase 7 | Complete |
 | MGMT-05 | Phase 7 | Pending |
-| MGMT-06 | Phase 7 | Pending |
-| MGMT-07 | Phase 7 | Pending |
+| MGMT-06 | Phase 7 | Complete |
+| MGMT-07 | Phase 7 | Complete |
 | ADMIN-01 | Phase 8 | Pending |
 | ADMIN-02 | Phase 8 | Pending |
 | ADMIN-03 | Phase 8 | Pending |

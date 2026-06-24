@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Integrations + Web Portals
-current_phase: 06
-current_phase_name: OIDC / IdP Auth
-status: verifying
+current_phase: 07
+current_phase_name: admin-write-path-api
+status: executing
 stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-06-23T21:14:24.917Z"
-last_activity: 2026-06-23
-last_activity_desc: Phase 06 execution started
+last_updated: "2026-06-24T08:00:06.995Z"
+last_activity: 2026-06-24
+last_activity_desc: Phase 07 execution started
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 3
-  completed_plans: 3
+  total_plans: 7
+  completed_plans: 4
   percent: 13
 ---
 
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-06-23)
 
 **Core value:** Telemetry from a real MC105 device reliably lands in the platform — raw payload persisted, normalized into events, propagated through CDC → NATS to processing services, and reflected as the vehicle's live location and alerts.
-**Current focus:** Phase 06 — OIDC / IdP Auth
+**Current focus:** Phase 07 — admin-write-path-api
 
 ## Current Position
 
-Phase: 06 (OIDC / IdP Auth) — EXECUTING
-Plan: 3 of 3
-Status: Phase complete — ready for verification
-Last activity: 2026-06-23 — Phase 06 execution started
+Phase: 07 (admin-write-path-api) — EXECUTING
+Plan: 2 of 4
+Status: Ready to execute
+Last activity: 2026-06-24 — Phase 07 execution started
 
 Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 
@@ -67,6 +67,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 *Updated after each plan completion*
 | Phase 06 P01 | 8 | 2 tasks | 4 files |
 | Phase 06 P02 | 38min | 3 tasks | 13 files |
+| Phase 07 P01 | 30min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -89,6 +90,9 @@ Recent decisions affecting current work:
 - [Phase ?]: 06-02: mapRole precedence operator > tenant-admin > viewer; Zitadel admin/owner fold to tenant-admin; no match returns empty so RequireRole denies.
 - [Phase ?]: 06-02: migration 00020 grants heitsi_app SELECT on idp_org_map + SELECT/INSERT/UPDATE on gateway.users; the BFF pool (heitsi_app) needs these or the authenticator 403s every valid token.
 - [Phase ?]: Pinned Zitadel IdP image v4.15.3 (T-06-SC gate approved); A1/A2/A3 token spike deferred to pre-deploy verification
+- [Phase ?]: [Phase 07]: 07-01 D-09 re-scoped — RLS-free is now the hot ingest path only; writable gateway management tables get FORCE RLS WITH CHECK (migration 00021)
+- [Phase ?]: [Phase 07]: 07-01 gateway.tenants/customers are grant-only (no RLS) — operator-managed tenancy roots avoid the WITH-CHECK paradox; FK to tenants is the DB backstop
+- [Phase ?]: [Phase 07]: 07-01 jitProvision upsert on gateway.users now runs inside WithTenant(tenantID) — makes gateway.users FORCE RLS safe for Phase-6 OIDC JIT login
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -125,7 +129,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-23T21:14:24.913Z
+Last session: 2026-06-24T07:59:38.829Z
 Stopped at: Completed 06-02-PLAN.md
 Resume file: None
 
