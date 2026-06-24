@@ -188,6 +188,18 @@ func mountAdminWriteRoutes(r chi.Router, config *HandlerConfig) {
 // read-only (no command-write). Each group is RequireRole("tenant-admin","operator")
 // and reads under WithTenant + FORCE RLS via the reused read-model handlers.
 func mountCustomerRoutes(r chi.Router, config *HandlerConfig) {
+	// The batch latest-locations read (PORTAL-02) is mounted HERE — in a
+	// customer-ONLY group reached only from RouteSetCustomer — and NOT in the shared
+	// mountTrackingRoutes, which mountAdminRoutes and the RouteSetGateway default also
+	// call; registering it there would over-mount it on admin + gateway (threat
+	// T-09-02). It is registered BEFORE the mountTrackingRoutes call below so chi sees
+	// the static `/vehicles/locations` pattern ahead of the `/vehicles/{id}/...` param
+	// patterns and resolves the static segment first (static-vs-param precedence,
+	// threat T-09-03) — a leaked `{id}=locations` parse would mis-handle the request.
+	r.Group(func(r chi.Router) {
+		r.Use(RequireRole("tenant-admin", "operator"))
+		r.Get("/vehicles/locations", config.VehicleLocations)
+	})
 	mountTrackingRoutes(r, config)
 	mountAlertRoutes(r, config)
 	mountDeviceHealthRoutes(r, config)
