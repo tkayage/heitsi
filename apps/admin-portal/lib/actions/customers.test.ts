@@ -13,7 +13,9 @@ const FIXED_TOKEN = "user-access-token-123";
 
 // Mock the bffFetch chokepoint: record every call's path + options.
 type BffOpts = { token: string; method?: string; body?: unknown };
-const bffFetch = vi.fn(async (_path: string, _opts: BffOpts): Promise<unknown> => undefined);
+const bffFetch = vi.fn<(path: string, opts: BffOpts) => Promise<unknown>>(
+  async () => undefined,
+);
 vi.mock("@/lib/bff", () => ({
   bffFetch: (path: string, opts: BffOpts) => bffFetch(path, opts),
 }));
