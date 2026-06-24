@@ -77,7 +77,23 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. An operator or tenant-admin can manage users and their roles
   5. Every management write goes to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected by the database
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+**Wave 1**
+
+- [ ] 07-01-PLAN.md — Migration 00021 (RLS WITH CHECK + grants + status cols + gateway.tenant_subscription source) + JIT-RLS landmine fix + cross-tenant rejection isolation test
+
+**Wave 2** *(blocked on Wave 1)*
+
+- [ ] 07-02-PLAN.md — Six sqlc admin query sets (tenant-leading, ON CONFLICT idempotency) + subscription outbox subject const + BuildSubscriptionOutboxParams
+
+**Wave 3** *(blocked on Wave 2)*
+
+- [ ] 07-03-PLAN.md — Entity write handlers (customers/fleets/vehicles/devices/users) + role-gated /admin write routes + handler tests
+
+**Wave 4** *(blocked on Wave 3)*
+
+- [ ] 07-04-PLAN.md — AssignSubscription handler (source write + outbox emit in one tx, no read-model write) + outbox round-trip test
 
 ### Phase 8: React (Next.js) Admin Portal
 
