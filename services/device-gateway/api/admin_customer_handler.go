@@ -75,7 +75,12 @@ func (h *HandlerConfig) UpdateCustomer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	tenantID, ok := resolveTargetTenant(r, uuid.Nil)
+	target, perr := targetTenantFromQuery(r)
+	if perr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid target_tenant_id"})
+		return
+	}
+	tenantID, ok := resolveTargetTenant(r, target)
 	if !ok {
 		forbidden(w)
 		return
@@ -108,7 +113,12 @@ func (h *HandlerConfig) DeactivateCustomer(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
 		return
 	}
-	tenantID, ok := resolveTargetTenant(r, uuid.Nil)
+	target, perr := targetTenantFromQuery(r)
+	if perr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid target_tenant_id"})
+		return
+	}
+	tenantID, ok := resolveTargetTenant(r, target)
 	if !ok {
 		forbidden(w)
 		return

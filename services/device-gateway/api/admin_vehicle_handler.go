@@ -79,7 +79,12 @@ func (h *HandlerConfig) UpdateVehicle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"fleet_id": "invalid uuid"}})
 		return
 	}
-	tenantID, ok := resolveTargetTenant(r, uuid.Nil)
+	target, perr := targetTenantFromQuery(r)
+	if perr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid target_tenant_id"})
+		return
+	}
+	tenantID, ok := resolveTargetTenant(r, target)
 	if !ok {
 		forbidden(w)
 		return

@@ -159,3 +159,15 @@ func parseOptionalTenant(s string) (uuid.UUID, error) {
 	}
 	return uuid.Parse(s)
 }
+
+// targetTenantFromQuery parses the operator cross-tenant override from the
+// ?target_tenant_id= query parameter on the path-addressed update/deactivate/bind
+// routes (WR-01). The create routes carry the override in the body DTO; these
+// non-create routes have no (or a field-only) body, so the override rides the query
+// string instead. As with the body override, resolveTargetTenant IGNORES the returned
+// value for a non-operator caller, so a tenant-admin can never escape its own tenant by
+// supplying one. An empty parameter yields uuid.Nil (no override); a malformed value
+// errors so the handler returns 400.
+func targetTenantFromQuery(r *http.Request) (uuid.UUID, error) {
+	return parseOptionalTenant(r.URL.Query().Get("target_tenant_id"))
+}

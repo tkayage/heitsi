@@ -97,9 +97,33 @@ func TestAdminWriteRoutes(t *testing.T) {
 		`{"target_tenant_id":"`+tB.String()+`","customer_id":"`+custB.String()+`","name":"Fleet B"}`)
 	require.Equal(t, http.StatusCreated, res.code, "operator may create a fleet for a foreign tenant")
 	var bCount int
+	var fleetBID uuid.UUID
 	require.NoError(t, adminPool.QueryRow(ctx,
 		"SELECT count(*) FROM gateway.fleets WHERE tenant_id=$1 AND name='Fleet B'", tB).Scan(&bCount))
 	require.Equal(t, 1, bCount, "operator's cross-tenant fleet landed under tenant B")
+	require.NoError(t, adminPool.QueryRow(ctx,
+		"SELECT id FROM gateway.fleets WHERE tenant_id=$1 AND name='Fleet B'", tB).Scan(&fleetBID))
+
+	// --- WR-01: operator cross-tenant override is symmetric on the UPDATE path. The
+	// operator (authenticated under tenant A) renames the foreign-tenant Fleet B by
+	// supplying ?target_tenant_id=B; without the override the RLS USING clause hides the
+	// row and the PATCH would spuriously 404. With it, the update lands under tenant B. ---
+	res = doAdmin(t, router, http.MethodPatch, tA, "operator",
+		"/admin/fleets/"+fleetBID.String()+"?target_tenant_id="+tB.String(),
+		`{"name":"Fleet B Renamed"}`)
+	require.Equal(t, http.StatusOK, res.code, "operator may update a foreign-tenant fleet via target_tenant_id override")
+	var renamed int
+	require.NoError(t, adminPool.QueryRow(ctx,
+		"SELECT count(*) FROM gateway.fleets WHERE tenant_id=$1 AND id=$2 AND name='Fleet B Renamed'", tB, fleetBID).Scan(&renamed))
+	require.Equal(t, 1, renamed, "the operator's cross-tenant rename landed under tenant B")
+
+	// A tenant-admin authenticated under tenant A may NOT use the override to reach Fleet
+	// B — resolveTargetTenant pins a non-operator to its own tenant, so the row stays
+	// invisible (RLS) and the update is a 404. Proves the override is operator-only.
+	res = doAdmin(t, router, http.MethodPatch, tA, "tenant-admin",
+		"/admin/fleets/"+fleetBID.String()+"?target_tenant_id="+tB.String(),
+		`{"name":"Hijack"}`)
+	require.Equal(t, http.StatusNotFound, res.code, "tenant-admin cannot override into a foreign tenant — pinned to its own (404)")
 
 	// --- malformed body → 400 ---
 	res = doAdmin(t, router, http.MethodPost, tA, "tenant-admin", "/admin/fleets", `{not json`)
