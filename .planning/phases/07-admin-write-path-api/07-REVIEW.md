@@ -32,7 +32,9 @@ findings:
   warning: 4
   info: 3
   total: 8
-status: issues_found
+status: fixed
+fix_report: .planning/phases/07-admin-write-path-api/07-REVIEW-FIX.md
+fixed_iteration: 1
 ---
 
 # Phase 7: Code Review Report
@@ -66,6 +68,9 @@ a migration-Down irreversibility on the soft-delete columns, and inaccurate doc 
 ## Critical Issues
 
 ### CR-01: `gateway.tenant_subscription` has no FK to `gateway.tenants` — orphan subscriptions silently succeed
+
+**Status:** FIXED (commit 69fece3) — FK added, regression test asserts unknown-tenant → 400.
+
 
 **File:** `services/device-gateway/migrations/00021_admin_writepath_rls.sql:51-60`
 **Issue:**
@@ -124,6 +129,9 @@ writes no outbox row.
 
 ### WR-01: Operators cannot update/deactivate/bind in a foreign tenant — silent no-op (404)
 
+**Status:** FIXED (commit 683f2fe) — operator override now symmetric via ?target_tenant_id=; tenant-admin still pinned.
+
+
 **File:** `services/device-gateway/api/admin_customer_handler.go:78` (and the same pattern
 at admin_customer_handler.go:111, admin_fleet_handler.go:84, admin_fleet_handler.go:118,
 admin_vehicle_handler.go:82, admin_vehicle_handler.go:116, admin_device_handler.go:88,
@@ -153,6 +161,9 @@ the current asymmetry appears accidental.
 
 ### WR-02: Migration 00021 Down is not faithfully reversible — soft-delete state is destroyed and `status` values lost
 
+**Status:** FIXED (commit ea00edc) — lossy Down + binary version-coupling documented (00019 precedent).
+
+
 **File:** `services/device-gateway/migrations/00021_admin_writepath_rls.sql:141-144`
 **Issue:**
 Success criterion #5 requires the Down to be reversible. The Down does
@@ -177,6 +188,9 @@ state is discarded.
 
 ### WR-03: `DeleteFleet`/`DeleteVehicle`/`DeleteUser` are unmounted dead handlers (hard-DELETE) contradicting the soft-delete lifecycle rule
 
+**Status:** FIXED (commit dd107c4) — dead handlers + queries removed, sqlc regenerated.
+
+
 **File:** `services/device-gateway/api/admin_fleet_handler.go:112` (also
 admin_vehicle_handler.go:110, admin_user_handler.go:114)
 **Issue:**
@@ -199,6 +213,9 @@ needs them, or mount them behind the operator gate with explicit tests and a doc
 cascade/soft-delete decision. Do not keep unreachable write code "for completeness."
 
 ### WR-04: `mapRole` silently elevates unknown elevated-sounding roles to tenant-admin
+
+**Status:** FIXED (commit 9dca832) — exact-match canonical roles only; admin/owner no longer elevate; unit test added.
+
 
 **File:** `services/device-gateway/api/oidc_authenticator.go:209-231`
 **Issue:**
