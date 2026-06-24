@@ -14,7 +14,7 @@ import (
 const createDevice = `-- name: CreateDevice :one
 INSERT INTO gateway.devices (id, tenant_id, vehicle_id, serial)
 VALUES ($1, $2, $3, $4)
-RETURNING id, tenant_id, vehicle_id, serial, created_at
+RETURNING id, tenant_id, vehicle_id, serial, created_at, status
 `
 
 type CreateDeviceParams struct {
@@ -38,12 +38,13 @@ func (q *Queries) CreateDevice(ctx context.Context, arg CreateDeviceParams) (Gat
 		&i.VehicleID,
 		&i.Serial,
 		&i.CreatedAt,
+		&i.Status,
 	)
 	return i, err
 }
 
 const getDeviceByID = `-- name: GetDeviceByID :one
-SELECT id, tenant_id, vehicle_id, serial, created_at
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
 FROM gateway.devices
 WHERE tenant_id = $1 AND id = $2
 `
@@ -62,13 +63,14 @@ func (q *Queries) GetDeviceByID(ctx context.Context, arg GetDeviceByIDParams) (G
 		&i.VehicleID,
 		&i.Serial,
 		&i.CreatedAt,
+		&i.Status,
 	)
 	return i, err
 }
 
 const getDeviceBySerial = `-- name: GetDeviceBySerial :one
 
-SELECT id, tenant_id, vehicle_id, serial, created_at
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
 FROM gateway.devices
 WHERE tenant_id = $1 AND serial = $2
 `
@@ -85,6 +87,9 @@ type GetDeviceBySerialParams struct {
 // signature *requires* a tenantID argument — a caller that omits the tenant
 // context cannot compile. tenant_id is bound as a parameter (never interpolated),
 // so it is injection-safe (threat T-00-07).
+// status (migration 00021 soft-deactivate column) is included so this query's
+// generated return type stays the full sqlc.GatewayDevice model (toDomain consumes
+// it) rather than a narrower *Row struct once the column was added to the table.
 func (q *Queries) GetDeviceBySerial(ctx context.Context, arg GetDeviceBySerialParams) (GatewayDevice, error) {
 	row := q.db.QueryRow(ctx, getDeviceBySerial, arg.TenantID, arg.Serial)
 	var i GatewayDevice
@@ -94,6 +99,7 @@ func (q *Queries) GetDeviceBySerial(ctx context.Context, arg GetDeviceBySerialPa
 		&i.VehicleID,
 		&i.Serial,
 		&i.CreatedAt,
+		&i.Status,
 	)
 	return i, err
 }
@@ -103,6 +109,14 @@ SELECT id, tenant_id, vehicle_id, serial, created_at
 FROM gateway.devices
 WHERE serial = $1
 `
+
+type GetDeviceBySerialAnyRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	VehicleID pgtype.UUID        `json:"vehicle_id"`
+	Serial    string             `json:"serial"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
 
 // THE single sanctioned NON-tenant-scoped read (the audited V4 isolation
 // exception). Unlike every other query in this file, it deliberately OMITS the
@@ -117,15 +131,15 @@ WHERE serial = $1
 // ErrUnregisteredDevice (reject + close). serial is a bound parameter ($1),
 // never interpolated, so it remains injection-safe (T-01-06). NEVER add a
 // tenant_id predicate here — that would defeat the bootstrap resolution.
-func (q *Queries) GetDeviceBySerialAny(ctx context.Context, serial string) ([]GatewayDevice, error) {
+func (q *Queries) GetDeviceBySerialAny(ctx context.Context, serial string) ([]GetDeviceBySerialAnyRow, error) {
 	rows, err := q.db.Query(ctx, getDeviceBySerialAny, serial)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []GatewayDevice
+	var items []GetDeviceBySerialAnyRow
 	for rows.Next() {
-		var i GatewayDevice
+		var i GetDeviceBySerialAnyRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,

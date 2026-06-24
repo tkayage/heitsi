@@ -7,19 +7,22 @@
 -- so it is injection-safe (threat T-00-07).
 
 -- name: GetDeviceBySerial :one
-SELECT id, tenant_id, vehicle_id, serial, created_at
+-- status (migration 00021 soft-deactivate column) is included so this query's
+-- generated return type stays the full sqlc.GatewayDevice model (toDomain consumes
+-- it) rather than a narrower *Row struct once the column was added to the table.
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
 FROM gateway.devices
 WHERE tenant_id = $1 AND serial = $2;
 
 -- name: GetDeviceByID :one
-SELECT id, tenant_id, vehicle_id, serial, created_at
+SELECT id, tenant_id, vehicle_id, serial, created_at, status
 FROM gateway.devices
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: CreateDevice :one
 INSERT INTO gateway.devices (id, tenant_id, vehicle_id, serial)
 VALUES ($1, $2, $3, $4)
-RETURNING id, tenant_id, vehicle_id, serial, created_at;
+RETURNING id, tenant_id, vehicle_id, serial, created_at, status;
 
 -- name: GetDeviceBySerialAny :many
 -- THE single sanctioned NON-tenant-scoped read (the audited V4 isolation

@@ -15,6 +15,7 @@ type GatewayCustomer struct {
 	TenantID  pgtype.UUID        `json:"tenant_id"`
 	Name      string             `json:"name"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Status    string             `json:"status"`
 }
 
 type GatewayDebeziumHeartbeat struct {
@@ -28,6 +29,7 @@ type GatewayDevice struct {
 	VehicleID pgtype.UUID        `json:"vehicle_id"`
 	Serial    string             `json:"serial"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Status    string             `json:"status"`
 }
 
 type GatewayDeviceAiEvent struct {
@@ -222,6 +224,15 @@ type GatewayTenant struct {
 	ID        pgtype.UUID        `json:"id"`
 	Name      string             `json:"name"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type GatewayTenantSubscription struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	ID        pgtype.UUID        `json:"id"`
+	PlanCode  string             `json:"plan_code"`
+	Status    string             `json:"status"`
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 type GatewayUser struct {
