@@ -13,3 +13,13 @@ coverage.*
 # Editor / OS
 .DS_Store
 *.swp
+
+# JS / Node (apps/* — first JS app added in Phase 8)
+node_modules/
+.next/
+.env.local
+.env*.local
+# Playwright artifacts
+test-results/
+playwright-report/
+.playwright/

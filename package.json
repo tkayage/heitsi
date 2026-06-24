@@ -1,0 +1,15 @@
+{
+  "name": "heitsi-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Root JS workspace for heitsi web apps (Go services stay under go.work, untouched).",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "admin-portal:dev": "pnpm --filter admin-portal dev",
+    "admin-portal:build": "pnpm --filter admin-portal build",
+    "admin-portal:test": "pnpm --filter admin-portal test"
+  }
+}
