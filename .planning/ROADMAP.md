@@ -28,7 +28,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 ### 🚧 v1.1 Integrations + Web Portals (Phases 6–13)
 
 - [x] **Phase 6: OIDC / IdP Auth** - Real OIDC login behind the existing `Authenticator`; `tenant_id`/`role` from JWKS-verified claims only (completed 2026-06-23)
-- [ ] **Phase 7: Admin Write-Path API** - Tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` source tables with RLS `WITH CHECK`
+- [x] **Phase 7: Admin Write-Path API** - Tenant/fleet/vehicle/device/user/subscription CRUD writing `gateway.*` source tables with RLS `WITH CHECK` (completed 2026-06-24)
 - [ ] **Phase 8: React (Next.js) Admin Portal** - Operator management UI over the write-path API; Hi-Fi Prototype design
 - [ ] **Phase 9: React (Next.js) Customer Portal + Live Updates** - Tenant tracking/trips/alerts/health/entitlements UI with MapLibre + SSE live map
 - [ ] **Phase 10: AI/ADAS Ingestion** - Golden-frame spike, decode 0x64/0x65, emit `device_ai_event`, raise `alert_source='ai'` alerts
@@ -77,7 +77,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. An operator or tenant-admin can manage users and their roles
   5. Every management write goes to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected by the database
 
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans complete
 
 **Wave 1**
 
@@ -93,7 +93,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 **Wave 4** *(blocked on Wave 3)*
 
-- [ ] 07-04-PLAN.md — AssignSubscription handler (source write + outbox emit in one tx, no read-model write) + outbox round-trip test
+- [x] 07-04-PLAN.md — AssignSubscription handler (source write + outbox emit in one tx, no read-model write) + outbox round-trip test
 
 ### Phase 8: React (Next.js) Admin Portal
 
@@ -194,7 +194,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 4. First Consumer E2E | v1.0 | 5/5 | Complete | 2026-06-21 |
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
-| 7. Admin Write-Path API | v1.1 | 3/4 | In Progress|  |
+| 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
 | 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |

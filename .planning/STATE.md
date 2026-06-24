@@ -4,17 +4,17 @@ milestone: v1.1
 milestone_name: Integrations + Web Portals
 current_phase: 07
 current_phase_name: admin-write-path-api
-status: executing
-stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-06-24T08:28:04.806Z"
+status: verifying
+stopped_at: Completed 07-04-PLAN.md
+last_updated: "2026-06-24T08:39:53.025Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 07 execution started
 progress:
   total_phases: 8
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 7
-  completed_plans: 6
-  percent: 13
+  completed_plans: 7
+  percent: 25
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 
 Phase: 07 (admin-write-path-api) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-06-24 — Phase 07 execution started
 
 Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
@@ -70,6 +70,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 07 P01 | 30min | 3 tasks | 3 files |
 | Phase Phase 07 P02 P02 | ~20min | 2 tasks tasks | 17 files files |
 | Phase 07 P03 | 11min | 3 tasks | 9 files |
+| Phase 07 P04 | ~12min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,8 @@ Recent decisions affecting current work:
 - [Phase Phase 07]: 07-02: admin device-by-serial + subscription upsert renamed (GetAdminDeviceBySerial / UpsertGatewayTenantSubscription) to avoid sqlc duplicate-query-name collisions with existing GetDeviceBySerial and read_model UpsertTenantSubscription
 - [Phase Phase 07]: 07-02: existing device.sql queries now SELECT the 00021 status column so the regenerated return type stays the full sqlc.GatewayDevice model (toDomain) rather than a narrower *Row struct
 - [Phase Phase 07]: 07-02: subscription outbox subject is the server-side const subjectSubscriptionAssigned; BuildSubscriptionOutboxParams takes no subject arg (outbox-injection T-07-06); falls under broker telemetry.> stream, no EnsureStream change
+- [Phase ?]: [Phase 07]: 07-04 AssignSubscription returns 200 for both new-assign and re-assign (upsert :one cannot distinguish insert vs update); correctness point is the atomic source+outbox write, not the 200/201 split
+- [Phase ?]: [Phase 07]: 07-04 outbox round-trip tests read gateway.outbox_event via the OWNER pool (heitsi_app has INSERT but not SELECT, 00009); source + read_model reads stay under WithTenant+FORCE RLS
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -134,8 +137,8 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T08:27:57.925Z
-Stopped at: Completed 06-02-PLAN.md
+Last session: 2026-06-24T08:39:53.019Z
+Stopped at: Completed 07-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
