@@ -65,6 +65,40 @@ func (h *HandlerConfig) VehicleLocation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, loc)
 }
 
+// VehicleLocations serves GET /vehicles/locations: the latest accepted position
+// for EVERY vehicle of the caller's tenant, read from
+// read_model.vehicle_latest_location ONLY (BFF-01 — never the gateway write-path),
+// in one tenant-scoped call. This batch read backs the customer portal's initial
+// live-map render and the polling fallback (PORTAL-02). The read runs under
+// WithTenant(TenantFromContext): the query carries NO explicit tenant filter, so
+// FORCE RLS is the sole gate — a tenant sees only its own rows, never another's
+// (T-09-01). An empty result serializes as `[]`, never `null`.
+func (h *HandlerConfig) VehicleLocations(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := TenantFromContext(r.Context())
+	if !ok {
+		forbidden(w)
+		return
+	}
+
+	var locations []sqlc.ReadModelVehicleLatestLocation
+	rerr := sharedconfig.WithTenant(r.Context(), h.Pool, tenantID, func(tx pgx.Tx) error {
+		rows, qerr := sqlc.New(tx).ListVehicleLatestLocations(r.Context())
+		if qerr != nil {
+			return qerr
+		}
+		locations = rows
+		return nil
+	})
+	if rerr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	if locations == nil {
+		locations = []sqlc.ReadModelVehicleLatestLocation{}
+	}
+	writeJSON(w, http.StatusOK, locations)
+}
+
 // RouteHistory serves GET /vehicles/{id}/route?after=<rfc3339>&limit=<n>: route
 // points after the cursor, ordered by received_at, bounded by limit (TRK-06).
 // Cursor pagination keys on received_at (the ordering key); an absent cursor reads
