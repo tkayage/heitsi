@@ -140,5 +140,18 @@ REVOKE SELECT, INSERT, UPDATE, DELETE ON gateway.tenants             FROM heitsi
 
 DROP TABLE IF EXISTS gateway.tenant_subscription;
 
+-- WR-02 — DELIBERATELY LOSSY / NON-FAITHFUL DOWN (00019 precedent, commit 2714af7).
+-- Dropping the status columns DISCARDS all soft-deactivation state: any customer or
+-- device set to status='inactive' via the Phase-7 soft-delete handlers is erased, and
+-- a subsequent Up re-adds the column with DEFAULT 'active', silently RESURRECTING every
+-- previously-deactivated row to 'active'. In an emergency rollback this can bring a
+-- deactivated/abusive device back online. This data loss is INTENTIONAL and acknowledged
+-- (the column is owned by this migration; there is nowhere to preserve the value once the
+-- feature is reverted), not a silent oversight.
+--
+-- Version-coupling caveat: the in-tree queries (queries/device.sql GetDeviceBySerial/
+-- GetDeviceByID/CreateDevice and queries/admin_device.sql) SELECT the status column, so
+-- the CURRENT binary will fail ('column "status" does not exist') against a rolled-back
+-- schema. Run this Down ONLY in lockstep with deploying a binary built before 00021.
 ALTER TABLE gateway.devices   DROP COLUMN IF EXISTS status;
 ALTER TABLE gateway.customers DROP COLUMN IF EXISTS status;
