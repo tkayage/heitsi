@@ -31,10 +31,10 @@
 > **Stack:** React / Next.js App Router (SSR, server-side OIDC session). **Design source:** the admin + customer portals must implement the **"Heitsi - Hi-Fi Prototype"** design (imported via the claude_design MCP — `https://claude.ai/design/p/82c7646b-3922-4683-9819-f9913a8f1596`; prototype is React, so its components port directly). Treat it as the visual/UX contract for the portal phases.
 
 - [ ] **ADMIN-01**: React (Next.js App Router) admin portal (`apps/admin-portal`) with server-side OIDC login, talking to admin-bff
-- [ ] **ADMIN-02**: Manage customers / tenants UI
-- [ ] **ADMIN-03**: Manage fleets / vehicles / devices UI (including device serial bind)
+- [x] **ADMIN-02**: Manage customers / tenants UI
+- [x] **ADMIN-03**: Manage fleets / vehicles / devices UI (including device serial bind)
 - [ ] **ADMIN-04**: Manage subscriptions / plan assignment UI
-- [ ] **ADMIN-05**: Manage users / roles UI
+- [x] **ADMIN-05**: Manage users / roles UI
 - [ ] **ADMIN-06**: No module-scoped/global request state in server components or route handlers (per-request context only); the user's token is forwarded to the BFF (no god-mode service token); a two-tenant concurrent-request test proves no cross-tenant leak
 
 ### Customer Portal (PORTAL)
@@ -118,10 +118,10 @@
 | MGMT-06 | Phase 7 | Complete |
 | MGMT-07 | Phase 7 | Complete |
 | ADMIN-01 | Phase 8 | Pending |
-| ADMIN-02 | Phase 8 | Pending |
-| ADMIN-03 | Phase 8 | Pending |
+| ADMIN-02 | Phase 8 | Complete |
+| ADMIN-03 | Phase 8 | Complete |
 | ADMIN-04 | Phase 8 | Pending |
-| ADMIN-05 | Phase 8 | Pending |
+| ADMIN-05 | Phase 8 | Complete |
 | ADMIN-06 | Phase 8 | Pending |
 | PORTAL-01 | Phase 9 | Pending |
 | PORTAL-02 | Phase 9 | Pending |
