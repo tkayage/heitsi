@@ -413,9 +413,11 @@ Phase 9 is greenfield-additive (new app, new endpoints, new hub) — not a renam
 
 **These are LOW-risk and mostly fall under explicitly-granted Claude's-discretion areas. A3 is the one that touches a deferred human-validation gate.**
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **customer-bff `http.Server` WriteTimeout vs long-lived SSE**
+> All three resolved during planning (2026-06-24) and wired into the plans: Q1 → per-route `SetWriteDeadline(time.Time{})` on the SSE handler (plan 09-02). Q2 → register `/vehicles/locations` before the `{id}` param route + a `routes_test.go` assertion (plan 09-01). Q3 → emit a lightweight "alert changed for vehicle X" SSE event and let the client refetch `/alerts` (no DB read in the hub) (plans 09-02/09-05).
+
+1. **customer-bff `http.Server` WriteTimeout vs long-lived SSE** — RESOLVED: per-route `SetWriteDeadline(zero)` (09-02).
    - What we know: the current server sets `WriteTimeout: 15s`, which would kill an SSE stream.
    - What's unclear: whether to run the SSE route on a separate server/listener, exempt it via `ResponseController.SetWriteDeadline(time.Time{})`, or relax the global timeout.
    - Recommendation: per-route `SetWriteDeadline(zero)` on the SSE handler (keeps the slow-loris protection on all other routes). Decide in planning.
