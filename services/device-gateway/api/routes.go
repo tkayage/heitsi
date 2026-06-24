@@ -114,6 +114,33 @@ func mountAdminRoutes(r chi.Router, config *HandlerConfig) {
 	mountSubscriptionRoutes(r, config)
 	mountCommandRoutes(r, config)    // admin-only command WRITE — admin set ONLY.
 	mountAdminWriteRoutes(r, config) // entity CRUD write API — admin set ONLY (Phase 7).
+	mountAdminReadRoutes(r, config)  // entity list+detail READ API — admin set ONLY (Phase 8).
+}
+
+// mountAdminReadRoutes wires the role-gated entity list+detail READ API (ADMIN-02/03/05)
+// onto the admin BFF ONLY — it is called from mountAdminRoutes alone, so the
+// customer/mobile binaries never mount it and 404 every /admin read (threat T-08-03,
+// proven by TestAdminReadRoutesNotOnCustomerSet). A single RequireRole("operator",
+// "tenant-admin") group gates all ten GETs; viewer is in neither role so it is forbidden.
+// Unlike the BFF read-model routes, these reads hit gateway.* SOURCE tables which have NO
+// RLS on the tenancy roots — so the SOLE isolation is the explicit tenant_id-leading SELECT
+// predicate inside each handler (threat T-08-01), with resolveTargetTenant gating the
+// operator cross-tenant override (threat T-08-02). The handlers, not the route gate,
+// enforce tenant scoping.
+func mountAdminReadRoutes(r chi.Router, config *HandlerConfig) {
+	r.Group(func(r chi.Router) {
+		r.Use(RequireRole("operator", "tenant-admin"))
+		r.Get("/admin/customers", config.ListCustomers)
+		r.Get("/admin/customers/{id}", config.GetCustomer)
+		r.Get("/admin/fleets", config.ListFleets)
+		r.Get("/admin/fleets/{id}", config.GetFleet)
+		r.Get("/admin/vehicles", config.ListVehicles)
+		r.Get("/admin/vehicles/{id}", config.GetVehicle)
+		r.Get("/admin/devices", config.ListDevices)
+		r.Get("/admin/devices/{id}", config.GetDevice)
+		r.Get("/admin/users", config.ListUsers)
+		r.Get("/admin/users/{id}", config.GetUser)
+	})
 }
 
 // mountAdminWriteRoutes wires the role-gated entity-CRUD write API (MGMT-01..04/06)
