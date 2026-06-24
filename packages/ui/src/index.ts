@@ -36,6 +36,9 @@ export type { ToastProviderProps, ToastItem, ToastVariant } from "./Toast";
 export { AdminShell } from "./AdminShell";
 export type { AdminShellProps, NavItem } from "./AdminShell";
 
+export { CustomerShell } from "./CustomerShell";
+export type { CustomerShellProps } from "./CustomerShell";
+
 export { HeitsiMark } from "./HeitsiMark";
 export type { HeitsiMarkProps } from "./HeitsiMark";
 
