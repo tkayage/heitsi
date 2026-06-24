@@ -170,6 +170,20 @@ func (h *Hub) Broadcast(env events.Envelope) {
 	}
 }
 
+// SubscriberCount returns the total number of registered subscriber channels across
+// all tenants. It exists for observability and to let a test wait until every
+// expected connection has subscribed before broadcasting (avoiding a broadcast-races-
+// subscribe flake).
+func (h *Hub) SubscriberCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, set := range h.subs {
+		n += len(set)
+	}
+	return n
+}
+
 // Run dials NATS, binds an EPHEMERAL pull consumer on the hub's filter subjects of
 // HEITSI_EVENTS, and drains it via cons.Consume until ctx is cancelled. It clones
 // consumer.go's bootstrap but inverts it for read-only fan-out: NO Durable

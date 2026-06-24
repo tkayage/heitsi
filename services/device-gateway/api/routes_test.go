@@ -113,4 +113,29 @@ func TestRouteSetMounts(t *testing.T) {
 			}
 		}
 	})
+
+	// The live-update SSE route (SSE-01 / threat T-09-08): it must be PRESENT on the
+	// customer set (role-gated ⇒ 403 with no role context) and ABSENT (404) on
+	// admin/gateway/mobile. A nil Hub is fine here — RequireRole runs before the
+	// handler body, so a mounted route returns 403 before Events ever dereferences
+	// the Hub.
+	const eventsPath = "/events"
+
+	t.Run("customer exposes the SSE events route", func(t *testing.T) {
+		got := probe(customer, http.MethodGet, eventsPath)
+		if got == http.StatusNotFound {
+			t.Fatalf("customer must mount GET %s: got 404 (route absent)", eventsPath)
+		}
+		if got != http.StatusForbidden {
+			t.Fatalf("customer GET %s: got %d, want 403 (mounted, role-gated)", eventsPath, got)
+		}
+	})
+
+	t.Run("admin/gateway/mobile 404 the SSE events route", func(t *testing.T) {
+		for name, h := range map[string]http.Handler{"admin": admin, "gateway": gateway, "mobile": mobile} {
+			if got := probe(h, http.MethodGet, eventsPath); got != http.StatusNotFound {
+				t.Fatalf("%s must NOT mount GET %s: got %d, want 404 (customer-set-only)", name, eventsPath, got)
+			}
+		}
+	})
 }

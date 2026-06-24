@@ -14,6 +14,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/heitsi/heitsi/services/device-gateway/live"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,6 +42,13 @@ type HandlerConfig struct {
 	// the dev header seam are unaffected; a cmd/*-bff main wires the real
 	// OIDCAuthenticator here (06-02/06-03) WITHOUT any other change to the chain.
 	Authenticator Authenticator
+	// Hub is the in-process JetStream→SSE fan-out backing GET /events (SSE-01). It is
+	// the FIRST NATS consumer in a BFF process — the customer-bff dials NATS and
+	// wires it here, deliberately inverting the prior "BFFs never consume events"
+	// invariant (BFF-01). A nil Hub means SSE is disabled for this binary (no NATS
+	// configured): the Events handler reports 503 rather than nil-panicking, so every
+	// non-SSE route is unaffected.
+	Hub *live.Hub
 }
 
 // RouteSet names a per-binary route subset Handler mounts (BFF-01). It is the
@@ -199,6 +207,11 @@ func mountCustomerRoutes(r chi.Router, config *HandlerConfig) {
 	r.Group(func(r chi.Router) {
 		r.Use(RequireRole("tenant-admin", "operator"))
 		r.Get("/vehicles/locations", config.VehicleLocations)
+		// GET /events is the live-update SSE stream (SSE-01), mounted HERE — customer
+		// set ONLY — so admin/gateway/mobile 404 it (threat T-09-08). It is the FIRST
+		// NATS-backed route in a BFF: the hub fans out only the verified-token tenant's
+		// position/alarm deltas to the connection (tenant isolation, T-09-04/05).
+		r.Get("/events", config.Events)
 	})
 	mountTrackingRoutes(r, config)
 	mountAlertRoutes(r, config)
