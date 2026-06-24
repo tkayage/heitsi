@@ -46,6 +46,18 @@ function statusBadge(status: string) {
   return <Badge variant={variant}>{status}</Badge>;
 }
 
+/**
+ * Render a created-at timestamp defensively (WR-04). `created_at` is assumed to be an
+ * ISO-8601 string from the BFF, but a non-standard format / epoch number / null would
+ * otherwise surface the literal "Invalid Date" to the operator. Guard the parse and
+ * fall back to an em-dash. `mode` picks date-only (table) vs date+time (detail drawer).
+ */
+function formatCreatedAt(value: string, mode: "date" | "datetime" = "date"): string {
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return "—";
+  return mode === "datetime" ? d.toLocaleString() : d.toLocaleDateString();
+}
+
 /** Inner component (needs the ToastProvider context, so it is wrapped below). */
 function CustomersScreen({ initialCustomers }: { initialCustomers: Customer[] }) {
   const { toast } = useToast();
@@ -98,7 +110,7 @@ function CustomersScreen({ initialCustomers }: { initialCustomers: Customer[] })
     {
       key: "created",
       header: "Created",
-      render: (c) => new Date(c.created_at).toLocaleDateString(),
+      render: (c) => formatCreatedAt(c.created_at, "date"),
       mono: true,
     },
   ];
@@ -257,7 +269,7 @@ function CustomersScreen({ initialCustomers }: { initialCustomers: Customer[] })
                   { key: "Status", value: statusBadge(selected.status) },
                   {
                     key: "Created",
-                    value: new Date(selected.created_at).toLocaleString(),
+                    value: formatCreatedAt(selected.created_at, "datetime"),
                   },
                 ]}
               />
