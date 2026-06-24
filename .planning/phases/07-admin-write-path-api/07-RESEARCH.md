@@ -343,18 +343,18 @@ Note: there is already a placeholder `mountProtectedRoutes` with `GET /admin/pin
 | A4 | `gateway.customers` and `gateway.devices` lack a status/active column and one must be added for soft-deactivate | Pitfall 5 | LOW — confirmed from 00002 DDL read; additive migration. |
 | A5 | A `pgUUID`/`pgtype.UUID` helper is available/definable in package `api` (used in command_handler & isolation_test) | Pattern 1 | LOW — pattern is everywhere in the codebase. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Does FORCE RLS on `gateway.users` break the Phase 6 JIT-provisioning upsert?** (A1)
    - What we know: `UpsertUserBySub` is `ON CONFLICT (idp_sub)`, runs as `heitsi_app`, granted SELECT/INSERT/UPDATE in 00020. Tenant is resolved from `idp_org_map` before provisioning.
    - What's unclear: whether the upsert is wrapped in `WithTenant(resolvedTenant)` today.
-   - Recommendation: planner adds a Wave-0 task to read `api/oidc_authenticator.go` and either confirm the wrap or adjust the RLS policy / wrap the call. Gate 00021's `gateway.users` RLS behind this. Run Phase-6 auth tests against the new migration.
+   - **RESOLVED:** Plan 07-01 Task 1 confirmed `jitProvision` calls `UpsertUserBySub` UNwrapped (oidc_authenticator.go:157) with `tenantID` already resolved at line 102; the plan wraps the upsert in `WithTenant(tenantID)` BEFORE Task 2 enables FORCE RLS on `gateway.users`, gated by the Phase-6 OIDC regression run.
 
 2. **Subscription outbox subject + stream coverage** (A2)
-   - Recommendation: choose the subject from a new server-side allow-list const; verify it matches the provisioned JetStream stream's subjects (extend if needed). Add a CDC round-trip assertion test (outbox row emitted → read model updated).
+   - **RESOLVED:** Plan 07-02 Task 2 adds an allow-listed `subjectSubscriptionAssigned` const; `broker/provision.go:64` `streamSubjects = ["telemetry.>", "device.>"]` already captures `telemetry.subscription.assigned`, so no `EnsureStream` change is needed. Plan 07-04 Task 2 asserts the outbox round-trip (no direct read-model write).
 
 3. **Does the operator override of target `tenant_id` need a guard that the target tenant exists?**
-   - Recommendation: validate the target tenant exists (and is active) before the write; return 404/400 on unknown tenant. FK to `gateway.tenants(id)` already gives a DB backstop (23503 foreign_key_violation → 400).
+   - **RESOLVED:** Plan 07-03 maps the FK `23503` foreign_key_violation to HTTP 400 via `mapWriteError`; the DB FK to `gateway.tenants(id)` is the authoritative backstop, so no separate pre-check is required.
 
 ## Environment Availability
 
