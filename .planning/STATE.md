@@ -31,9 +31,15 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 Phase: 08 (react-next-js-admin-portal) — EXECUTING
 Plan: 5 of 5
 Status: Phase complete — ready for verification
-Last activity: 2026-06-24 — Phase 08 execution started
+Last activity: 2026-06-24 — Phase 08 code review fixes applied (CR-01 + WR-01..06)
 
 Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
+
+## Quick Tasks Completed
+
+| ID | Task | Status | Date |
+|----|------|--------|------|
+| 260624-jam | Apply Phase-8 code review fixes from 08-REVIEW.md (CR-01 + WR-01..06); deferred WR-02 | complete | 2026-06-24 |
 
 ## v1.1 Phase Map
 
