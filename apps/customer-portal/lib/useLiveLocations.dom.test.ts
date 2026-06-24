@@ -50,7 +50,7 @@ const positionFrame = (vehicleId: string, lat: number, lng: number) => ({
 
 function setup(overrides: Partial<LiveLocationsOptions> = {}) {
   MockEventSource.instances = [];
-  const fetchLocations = vi.fn<[], Promise<VehicleLocation[]>>(async () => []);
+  const fetchLocations = vi.fn<() => Promise<VehicleLocation[]>>(async () => []);
   const opts: LiveLocationsOptions = {
     initial: [],
     eventSourceFactory: (url) => new MockEventSource(url),
@@ -61,7 +61,8 @@ function setup(overrides: Partial<LiveLocationsOptions> = {}) {
     ...overrides,
   };
   const rendered = renderHook(() => useLiveLocations(opts));
-  return { rendered, fetchLocations, opts };
+  // Return the fetcher actually wired into the hook (the override wins via the spread above).
+  return { rendered, fetchLocations: opts.fetchLocations, opts };
 }
 
 beforeEach(() => {
