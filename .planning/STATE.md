@@ -6,14 +6,14 @@ current_phase: 07
 current_phase_name: admin-write-path-api
 status: executing
 stopped_at: Completed 06-02-PLAN.md
-last_updated: "2026-06-24T08:00:06.995Z"
+last_updated: "2026-06-24T08:13:56.801Z"
 last_activity: 2026-06-24
 last_activity_desc: Phase 07 execution started
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 7
-  completed_plans: 4
+  completed_plans: 5
   percent: 13
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-06-23)
 ## Current Position
 
 Phase: 07 (admin-write-path-api) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-06-24 — Phase 07 execution started
 
@@ -68,6 +68,7 @@ Progress: [▱▱▱▱▱▱▱▱] 0/8 v1.1 phases
 | Phase 06 P01 | 8 | 2 tasks | 4 files |
 | Phase 06 P02 | 38min | 3 tasks | 13 files |
 | Phase 07 P01 | 30min | 3 tasks | 3 files |
+| Phase Phase 07 P02 P02 | ~20min | 2 tasks tasks | 17 files files |
 
 ## Accumulated Context
 
@@ -93,6 +94,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 07]: 07-01 D-09 re-scoped — RLS-free is now the hot ingest path only; writable gateway management tables get FORCE RLS WITH CHECK (migration 00021)
 - [Phase ?]: [Phase 07]: 07-01 gateway.tenants/customers are grant-only (no RLS) — operator-managed tenancy roots avoid the WITH-CHECK paradox; FK to tenants is the DB backstop
 - [Phase ?]: [Phase 07]: 07-01 jitProvision upsert on gateway.users now runs inside WithTenant(tenantID) — makes gateway.users FORCE RLS safe for Phase-6 OIDC JIT login
+- [Phase Phase 07]: 07-02: admin device-by-serial + subscription upsert renamed (GetAdminDeviceBySerial / UpsertGatewayTenantSubscription) to avoid sqlc duplicate-query-name collisions with existing GetDeviceBySerial and read_model UpsertTenantSubscription
+- [Phase Phase 07]: 07-02: existing device.sql queries now SELECT the 00021 status column so the regenerated return type stays the full sqlc.GatewayDevice model (toDomain) rather than a narrower *Row struct
+- [Phase Phase 07]: 07-02: subscription outbox subject is the server-side const subjectSubscriptionAssigned; BuildSubscriptionOutboxParams takes no subject arg (outbox-injection T-07-06); falls under broker telemetry.> stream, no EnsureStream change
 
 ### Critical Pitfalls to Encode (from PITFALLS.md)
 
@@ -129,7 +133,7 @@ Items acknowledged and deferred at v1.0 milestone close on 2026-06-21 (now mostl
 
 ## Session Continuity
 
-Last session: 2026-06-24T07:59:38.829Z
+Last session: 2026-06-24T08:13:10.326Z
 Stopped at: Completed 06-02-PLAN.md
 Resume file: None
 

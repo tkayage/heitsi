@@ -77,7 +77,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   4. An operator or tenant-admin can manage users and their roles
   5. Every management write goes to `gateway.*` source tables in one `WithTenant` tx with `tenant_id` as an explicit param; writable tenant tables enforce RLS `WITH CHECK` so a cross-tenant write is rejected by the database
 
-**Plans**: 1/4 plans executed
+**Plans**: 2/4 plans executed
 
 **Wave 1**
 
@@ -85,7 +85,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 
 **Wave 2** *(blocked on Wave 1)*
 
-- [ ] 07-02-PLAN.md — Six sqlc admin query sets (tenant-leading, ON CONFLICT idempotency) + subscription outbox subject const + BuildSubscriptionOutboxParams
+- [x] 07-02-PLAN.md — Six sqlc admin query sets (tenant-leading, ON CONFLICT idempotency) + subscription outbox subject const + BuildSubscriptionOutboxParams
 
 **Wave 3** *(blocked on Wave 2)*
 
@@ -194,7 +194,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 4. First Consumer E2E | v1.0 | 5/5 | Complete | 2026-06-21 |
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
-| 7. Admin Write-Path API | v1.1 | 1/4 | In Progress|  |
+| 7. Admin Write-Path API | v1.1 | 2/4 | In Progress|  |
 | 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
