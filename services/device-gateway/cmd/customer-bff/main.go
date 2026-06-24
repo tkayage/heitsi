@@ -27,6 +27,7 @@ import (
 	sharedlogger "github.com/heitsi/heitsi/packages/shared-logger"
 	"github.com/heitsi/heitsi/services/device-gateway/api"
 	"github.com/heitsi/heitsi/services/device-gateway/db"
+	"github.com/heitsi/heitsi/services/device-gateway/live"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -92,13 +93,38 @@ func main() {
 	//     verifier.
 	auth := buildAuthenticator(ctx, cfg, pool, logger)
 
+	// Shutdown ctx — defined BEFORE the hub so the hub's long-lived Run is gated to
+	// the same signal lifecycle as the HTTP server (both drain on SIGINT/SIGTERM).
+	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// 3c. Live SSE hub (SSE-01) — the FIRST NATS consumer in a BFF process, the
+	//     deliberate inversion of the prior "BFFs never consume events" invariant
+	//     (BFF-01). When NATS_URL is set, build the hub and run its ephemeral tail
+	//     under shutdownCtx; when empty, run with SSE DISABLED (nil hub → /events
+	//     503) so header-mode dev and the no-NATS tests start unchanged. The NATS_URL
+	//     is never logged (it may carry credentials — threat T-00-10).
+	var hub *live.Hub
+	hubErr := make(chan error, 1)
+	if cfg.NATSURL != "" {
+		hub = live.NewWithConfig(live.Config{NATSURL: cfg.NATSURL, Logger: logger})
+		go func() {
+			hubErr <- hub.Run(shutdownCtx)
+		}()
+		logger.Info("customer-bff live SSE hub enabled (NATS consumer)")
+	} else {
+		logger.Warn("NATS_URL unset — live SSE updates DISABLED (/events returns 503)")
+	}
+
 	// 4. HandlerConfig — the single wiring seam (D-12); RouteSetCustomer mounts the
-	//    read-only customer subset (fleet tracking/alerts/health + entitlements).
+	//    read-only customer subset (fleet tracking/alerts/health + entitlements) plus
+	//    the live /events stream backed by the hub (nil when SSE is disabled).
 	router := api.Handler(&api.HandlerConfig{
 		Logger:        logger,
 		Pool:          pool,
 		RouteSet:      api.RouteSetCustomer,
 		Authenticator: auth,
+		Hub:           hub,
 	})
 
 	// 5. Serve — explicit *http.Server with hardening timeouts (WR-02): a bare
@@ -113,11 +139,9 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	// Graceful shutdown: cancel on SIGINT/SIGTERM, drain in-flight requests via
-	// srv.Shutdown so a deploy/restart does not drop connections mid-request.
-	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	// Graceful shutdown: cancel on SIGINT/SIGTERM (shutdownCtx, defined above with the
+	// hub), drain in-flight requests via srv.Shutdown so a deploy/restart does not
+	// drop connections mid-request, and drain the hub alongside it.
 	serveErr := make(chan error, 1)
 	go func() {
 		logger.Info("customer-bff read-api listening", "addr", addr, "log_level", cfg.LogLevel)
@@ -130,6 +154,13 @@ func main() {
 			logger.Error("customer-bff server exited", "error", err)
 			os.Exit(1)
 		}
+	case err := <-hubErr:
+		// The hub's Run returned on its own before any shutdown signal — a
+		// bootstrap/connect error against NATS. SSE cannot serve; fail fast.
+		if err != nil && shutdownCtx.Err() == nil {
+			logger.Error("customer-bff live hub exited", "error", err)
+			os.Exit(1)
+		}
 	case <-shutdownCtx.Done():
 		logger.Info("shutdown signal received, draining")
 		stop() // restore default signal handling so a second signal force-quits
@@ -138,6 +169,17 @@ func main() {
 		if err := srv.Shutdown(drainCtx); err != nil {
 			logger.Error("graceful shutdown failed", "error", err)
 			os.Exit(1)
+		}
+		// Drain the hub too: shutdownCtx cancellation already signalled Run to stop
+		// its Consume ctx; wait (bounded) for it to release the NATS connection so a
+		// restart does not leak the ephemeral consumer's goroutines.
+		if hub != nil {
+			select {
+			case <-hubErr:
+				logger.Info("customer-bff live hub stopped")
+			case <-time.After(15 * time.Second):
+				logger.Warn("live hub stop deadline exceeded; proceeding to shutdown")
+			}
 		}
 		logger.Info("customer-bff stopped cleanly")
 	}
