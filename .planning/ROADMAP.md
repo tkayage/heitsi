@@ -107,8 +107,22 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
   3. No module-scoped/global request state in server components or route handlers (per-request context only); a two-tenant concurrent-request test proves no cross-tenant leak
   4. Server components / server actions / route handlers forward the user's session token to the BFF (never a god-mode service token); the UI issues no direct read-model writes
 
-**Plans**: TBD
+**Plans**: 5 plans
 **UI hint**: yes
+
+**Wave 1**
+
+- [ ] 08-01-PLAN.md — Backend admin READ endpoints (list+detail for customers/fleets/vehicles/devices/users over gateway.* with tenant_id-leading predicate) + two-tenant Go isolation test
+- [ ] 08-02-PLAN.md — pnpm workspace + Next.js 15 scaffold + Auth.js v5 OIDC + request-scoped bffFetch chokepoint + ADMIN-06 token-forwarding & two-tenant concurrent no-leak tests
+
+**Wave 2** *(blocked on Wave 1)*
+
+- [ ] 08-03-PLAN.md — Shared reusable UI kit (packages/ui) + AdminShell layout + theme toggle + Dashboard + kit render test
+
+**Wave 3** *(blocked on Wave 2)*
+
+- [ ] 08-04-PLAN.md — Customers + Users & Roles screens (RSC reads + Server Action writes) with write-contract unit tests
+- [ ] 08-05-PLAN.md — Fleets/Vehicles/Devices + Device Onboarding (serial register+bind) + Subscriptions + Settings screens
 
 ### Phase 9: React (Next.js) Customer Portal + Live Updates
 
@@ -195,7 +209,7 @@ Full detail archived in [milestones/v1.0-ROADMAP.md](./milestones/v1.0-ROADMAP.m
 | 5. Commands/Subscription/Notifications/BFFs | v1.0 | 4/4 | Complete | 2026-06-21 |
 | 6. OIDC / IdP Auth | v1.1 | 3/3 | Complete   | 2026-06-23 |
 | 7. Admin Write-Path API | v1.1 | 4/4 | Complete   | 2026-06-24 |
-| 8. React (Next.js) Admin Portal | v1.1 | 0/? | Not started | - |
+| 8. React (Next.js) Admin Portal | v1.1 | 0/5 | Planned | - |
 | 9. Customer Portal + Live Updates | v1.1 | 0/? | Not started | - |
 | 10. AI/ADAS Ingestion | v1.1 | 0/? | Not started | - |
 | 11. Real Notification Providers | v1.1 | 0/? | Not started | - |
