@@ -5,18 +5,16 @@
 // FORWARDED user token (never a service/god-mode token — ADMIN-06 / T-08-15). The rows are
 // passed to the CustomersClient, which owns the create modal / detail drawer / deactivate
 // confirm — every WRITE goes through a Server Action to the Phase-7 /admin/customers* API.
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
 import { bffFetch } from "@/lib/bff";
+import { requireSessionToken } from "@/lib/auth-session";
 import { CustomersClient, type Customer } from "@/components/screens/CustomersClient";
 
 // Always render per-request (the read is tenant-scoped + cache:"no-store" at the chokepoint).
 export const dynamic = "force-dynamic";
 
 export default async function CustomersPage() {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) redirect("/api/auth/signin");
+  // Redirects on missing token OR a failed-refresh sentinel — never forwards a stale token (WR-03).
+  const token = await requireSessionToken();
 
   // RSC read through the chokepoint with the forwarded user token.
   const customers = await bffFetch<Customer[]>("/admin/customers", { token });

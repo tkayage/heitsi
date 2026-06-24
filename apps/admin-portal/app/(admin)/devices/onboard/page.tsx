@@ -5,9 +5,8 @@
 // step 2) through the lib/bff.ts chokepoint with the FORWARDED user token (ADMIN-06 / T-08-19).
 // The stepper drives registerDevice (step 1) then bindDevice (step 2) — both Server Actions to the
 // Phase-7 /admin/devices* API; the portal issues no direct read-model writes (T-08-20).
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
 import { bffFetch } from "@/lib/bff";
+import { requireSessionToken } from "@/lib/auth-session";
 import { OnboardClient, type VehicleOption } from "@/components/screens/OnboardClient";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +17,7 @@ interface VehicleRow {
 }
 
 export default async function OnboardPage() {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) redirect("/api/auth/signin");
+  const token = await requireSessionToken();
 
   const vehicles = await bffFetch<VehicleRow[]>("/admin/vehicles", { token });
   const options: VehicleOption[] = vehicles.map((v) => ({ id: v.id, plate: v.plate }));

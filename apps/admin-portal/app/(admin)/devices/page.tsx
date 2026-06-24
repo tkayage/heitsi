@@ -5,9 +5,8 @@
 // the lib/bff.ts chokepoint with the FORWARDED user token (ADMIN-06 / T-08-19). Rows go to
 // DevicesClient, which owns the register modal + bind/unbind drawer — every WRITE is a Server Action
 // to the Phase-7 /admin/devices* API. Serials render in the .mono font.
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
 import { bffFetch } from "@/lib/bff";
+import { requireSessionToken } from "@/lib/auth-session";
 import {
   DevicesClient,
   type Device,
@@ -22,9 +21,7 @@ interface VehicleRow {
 }
 
 export default async function DevicesPage() {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) redirect("/api/auth/signin");
+  const token = await requireSessionToken();
 
   // Devices + vehicles (the bind targets) both via the forwarded user token.
   const [devices, vehicles] = await Promise.all([

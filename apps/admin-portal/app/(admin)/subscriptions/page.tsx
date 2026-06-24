@@ -9,9 +9,8 @@
 //
 // A tenant with no active subscription returns an empty-entitlements 200 (plan_code === ""), which
 // the client renders as the "No plan assigned" empty state.
-import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
 import { bffFetch } from "@/lib/bff";
+import { requireSessionToken } from "@/lib/auth-session";
 import {
   SubscriptionsClient,
   type Entitlements,
@@ -20,9 +19,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function SubscriptionsPage() {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token) redirect("/api/auth/signin");
+  const token = await requireSessionToken();
 
   // The accepted read source — /entitlements, NOT a (non-existent) GET /admin/subscriptions.
   const entitlements = await bffFetch<Entitlements>("/entitlements", { token });

@@ -1,16 +1,16 @@
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { auth } from "@/lib/auth";
+import { requireSession } from "@/lib/auth-session";
 import type { Theme } from "@heitsi/ui";
 import { AdminShellClient } from "./admin-shell-client";
 
 /**
  * Authenticated (admin) route-group layout.
  *
- * Security (T-08-13 / threat_model): calls auth() PER REQUEST (never hoisted to module scope)
- * and redirects unauthenticated users to the Auth.js sign-in flow before rendering the shell.
- * The admin-bff RequireRole remains the authoritative role gate (T-08-14) — the portal never
+ * Security (T-08-13 / threat_model): calls auth() PER REQUEST via requireSession (never hoisted
+ * to module scope) and redirects users with no session OR a failed-refresh sentinel to the
+ * Auth.js sign-in flow before rendering the shell — matching the RSC reads' gate (WR-03). The
+ * admin-bff RequireRole remains the authoritative role gate (T-08-14) — the portal never
  * self-authorizes; this guard only gates rendering the shell chrome.
  *
  * Renders the shared AdminShell (the eight Phase-8 nav routes + a working [data-theme] toggle)
@@ -23,10 +23,7 @@ export default async function AdminLayout({
 }: {
   children: ReactNode;
 }) {
-  const session = await auth();
-  if (!session) {
-    redirect("/api/auth/signin");
-  }
+  await requireSession();
 
   const cookieStore = await cookies();
   const stored = cookieStore.get(THEME_COOKIE)?.value;

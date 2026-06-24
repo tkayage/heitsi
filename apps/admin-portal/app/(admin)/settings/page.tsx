@@ -6,9 +6,8 @@
 // SettingsClient. Settings persistence this phase is LOCAL/CLIENT (no new backend) — the theme rides
 // the existing hs-theme cookie and the preference toggles persist to localStorage.
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import type { Theme } from "@heitsi/ui";
-import { auth } from "@/lib/auth";
+import { requireSession } from "@/lib/auth-session";
 import { SettingsClient } from "@/components/screens/SettingsClient";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +15,8 @@ export const dynamic = "force-dynamic";
 const THEME_COOKIE = "hs-theme";
 
 export default async function SettingsPage() {
-  const session = await auth();
-  if (!session) redirect("/api/auth/signin");
+  // Error-aware gate (WR-03): redirect on no session OR failed-refresh sentinel.
+  await requireSession();
 
   const cookieStore = await cookies();
   const stored = cookieStore.get(THEME_COOKIE)?.value;
